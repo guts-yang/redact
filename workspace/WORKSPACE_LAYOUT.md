@@ -9,6 +9,7 @@
 |---|---|---|---|
 | `idea-stage-1126/` | 2026-11-26 | 第一轮 | 10 个 `IDEA_XX_*`（CSDA…BOUND，含 drawio/png/proposal）+ `IDEA_REPORT.md` |
 | `idea-stage-1127/` | 2026-11-27 | 第二轮 | 10 个 `IDEA_XX_*-1127`（proposal.md）+ `IDEA_REPORT-1127.md` + `IDEA_RANKING-1127.json` |
+| `idea-stage-1129/` | 2026-11-29 | 第三轮 | 10 个 `IDEA_XX_*-1129`（CLOSURE / SUBSTRATE / LATENT / AGM / KEYED / LINEAGE / PATCH-COMPOSE / MEMTYPE / MINIMAL / RATEDIST）+ `IDEA_REPORT-1129.md` + `IDEA_RANKING-1129.json` |
 
 - 子目录名保留该轮的时间戳后缀（如 `-1127`）；批次区分由父文件夹 `idea-stage-<MMDD>/`
   承担，两批目录名在同一 workspace 下互不冲突。
@@ -24,8 +25,8 @@
 **不放入任何 `idea-stage-*`**：它被隔壁
 `R-TOFU/workspace/code/diagnostic_train_hooked.py` 以
 `sys.path.insert(0, ".../redact/workspace")` + `from implementations.hooks.* import ...`
-硬编码引用，移动会破坏训练脚本的 import。它对应第一轮 10 个方法；第二轮方法应作为
-新模块接入同一个包，而不是另起目录。
+硬编码引用，移动会破坏训练脚本的 import。它对应第一轮 10 个方法；第二、三轮方法应作为
+新模块接入同一个包（第二轮见 `implementations-1127/`，第三轮规划见各 proposal §8），而不是另起目录。
 
 ## 归档范围
 

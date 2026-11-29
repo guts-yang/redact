@@ -1,0 +1,188 @@
+{
+  "stage": "idea-stage-1129",
+  "date": "2026-11-29",
+  "round": 3,
+  "baseline_rounds": ["idea-stage-1126", "idea-stage-1127"],
+  "evaluation_framework": "eight-step (anchor / F1-F10 fatal audit / lifecycle / five-axis Higher-Faster-Stronger-Cheaper-Broader / paradigm four questions / feasibility / integrity gate / three-tier verdict)",
+  "evaluation_status": "provisional_local_prefilter",
+  "integrity": {
+    "evidence_gate": "BLOCKED",
+    "gpu_pilot": "not_run",
+    "cross_family_reviewer_thread": null,
+    "assurance": "draft",
+    "note": "All scores are mechanism-level scores pending the pre-registered decisive experiment. No empirical numbers are claimed."
+  },
+  "gate": {
+    "min_mean_score": 7.0,
+    "allowed_verdicts": ["Strong Accept", "Accept with Revisions"],
+    "tie_break_order": ["Stronger", "Broader", "Higher"]
+  },
+  "ranking": [
+    {
+      "rank": 1,
+      "id": "CLOSURE",
+      "name": "蕴含闭包擦除：把 forget 集升级为可推导闭包",
+      "dir": "IDEA_01_CLOSURE-1129",
+      "scores": {"Higher": 8, "Faster": 7, "Stronger": 9, "Cheaper": 7, "Broader": 9},
+      "mean": 8.0,
+      "verdict": "Strong Accept",
+      "axis": "问题设定：从标注集到推导闭包",
+      "decisive_experiment": "T2 (closure target set ablation) vs T3 (order constraint replaced by distance regularizer)"
+    },
+    {
+      "rank": 2,
+      "id": "SUBSTRATE",
+      "name": "多基座遗忘契约：权重/KV驻留/检索库/系统前缀联合验收",
+      "dir": "IDEA_02_SUBSTRATE-1129",
+      "scores": {"Higher": 8, "Faster": 7, "Stronger": 8, "Cheaper": 7, "Broader": 9},
+      "mean": 7.8,
+      "verdict": "Strong Accept",
+      "axis": "作用对象：从单一权重到四类知识驻留基座",
+      "decisive_experiment": "T3 (average vs worst-case substrate) and T2 (medium-migration channel)"
+    },
+    {
+      "rank": 3,
+      "id": "LATENT",
+      "name": "隐式连续 CoT 的遗忘：没有 think 边界的推理链擦除",
+      "dir": "IDEA_03_LATENT-1129",
+      "scores": {"Higher": 8, "Faster": 6, "Stronger": 9, "Cheaper": 7, "Broader": 8},
+      "mean": 7.6,
+      "verdict": "Strong Accept",
+      "axis": "问题设定：推理不可读时的遗忘",
+      "decisive_experiment": "T3 (projection suppression without adversarial decoder) leaves reconstruction leakage intact"
+    },
+    {
+      "rank": 4,
+      "id": "AGM",
+      "name": "AGM 信念收缩：把遗忘写成可检验的公理体系",
+      "dir": "IDEA_04_AGM-1129",
+      "scores": {"Higher": 7, "Faster": 6, "Stronger": 9, "Cheaper": 8, "Broader": 8},
+      "mean": 7.6,
+      "verdict": "Strong Accept",
+      "axis": "方法论：公理化最小收缩替代启发式损失",
+      "decisive_experiment": "T2 (inclusion neighborhood term) and T3 (entrenchment ordering)"
+    },
+    {
+      "rank": 5,
+      "id": "KEYED",
+      "name": "密钥门控可逆遗忘：把忘记变成可撤销算子",
+      "dir": "IDEA_05_KEYED-1129",
+      "scores": {"Higher": 7, "Faster": 6, "Stronger": 8, "Cheaper": 7, "Broader": 8},
+      "mean": 7.2,
+      "verdict": "Accept with Revisions",
+      "axis": "能力维度：删除与恢复同一算子",
+      "decisive_experiment": "T1 (two-state coexistence) and T3 (random subspace control)"
+    },
+    {
+      "rank": 6,
+      "id": "LINEAGE",
+      "name": "遗忘半衰期：跨代良性再适配下的衰减与双层加固",
+      "dir": "IDEA_06_LINEAGE-1129",
+      "scores": {"Higher": 8, "Faster": 6, "Stronger": 8, "Cheaper": 7, "Broader": 7},
+      "mean": 7.2,
+      "verdict": "Accept with Revisions",
+      "axis": "时间维度：遗忘的持久性而非单点状态",
+      "decisive_experiment": "T2 (flatness regularizer) and T5 (CoT-channel-only leakage)"
+    },
+    {
+      "rank": 7,
+      "id": "PATCH-COMPOSE",
+      "name": "多遗忘补丁叠加契约：并行请求间的相互复活",
+      "dir": "IDEA_07_PATCH-COMPOSE-1129",
+      "scores": {"Higher": 7, "Faster": 7, "Stronger": 7, "Cheaper": 8, "Broader": 7},
+      "mean": 7.2,
+      "verdict": "Accept with Revisions",
+      "axis": "组合维度：并行请求而非顺序请求",
+      "decisive_experiment": "T2 (orthogonality alone) and T3 (interference expectation alone)"
+    },
+    {
+      "rank": 8,
+      "id": "MEMTYPE",
+      "name": "语义记忆与情景记忆的分层遗忘",
+      "dir": "IDEA_08_MEMTYPE-1129",
+      "scores": {"Higher": 7, "Faster": 6, "Stronger": 7, "Cheaper": 8, "Broader": 7},
+      "mean": 7.0,
+      "verdict": "Accept with Revisions",
+      "axis": "输入侧定义：记忆类型分层",
+      "decisive_experiment": "T0 (seesaw across methods) and T2 (decoupling constraint)"
+    },
+    {
+      "rank": 9,
+      "id": "MINIMAL",
+      "name": "最小充分 forget 集：把遗忘集当成集合覆盖问题",
+      "dir": "IDEA_09_MINIMAL-1129",
+      "scores": {"Higher": 7, "Faster": 7, "Stronger": 7, "Cheaper": 8, "Broader": 6},
+      "mean": 7.0,
+      "verdict": "Accept with Revisions",
+      "axis": "决策变量：样本子集选择",
+      "decisive_experiment": "T2 (random subset of equal size)"
+    },
+    {
+      "rank": 10,
+      "id": "RATEDIST",
+      "name": "遗忘的率失真下界：参数改动量的效率口径",
+      "dir": "IDEA_10_RATEDIST-1129",
+      "scores": {"Higher": 7, "Faster": 7, "Stronger": 6, "Cheaper": 8, "Broader": 7},
+      "mean": 7.0,
+      "verdict": "Accept with Revisions",
+      "axis": "分析工具：效率下界替代经验调参",
+      "decisive_experiment": "T2 (spectral quantity predicts forgetting difficulty, Spearman >= 0.6)"
+    }
+  ],
+  "rejected": [
+    {
+      "id": "X7",
+      "name": "DP 噪声注入式 (epsilon, delta) 遗忘保证",
+      "mean": 6.2,
+      "verdict": "Reject",
+      "reason": "噪声幅度与 retain 崩塌的权衡在 LRM 上不可控，且与 KEYED 的子空间机制重叠"
+    },
+    {
+      "id": "X8",
+      "name": "自证遗忘：模型生成遗忘证据并由 verifier 审核",
+      "mean": 6.2,
+      "verdict": "Reject and Pivot",
+      "reason": "F1 红海：DUET (ICLR 2026) 已用上下文教师做遗忘蒸馏，CiPO 与弃答路线 (Abstain-R1) 覆盖了自证与拒答出口"
+    },
+    {
+      "id": "X9",
+      "name": "关系向量消融的组合泛化遗忘",
+      "mean": 6.4,
+      "verdict": "Reject and Pivot",
+      "reason": "与 CLOSURE 同轴，且线性表示假设在 LRM 隐推理上缺少支撑"
+    },
+    {
+      "id": "X10",
+      "name": "scratchpad/KV 中间结论缓存的跨会话泄漏治理",
+      "mean": 6.6,
+      "verdict": "Reject and Pivot",
+      "reason": "与 SUBSTRATE 的 KV 驻留基座重叠，K-Bench (2609.12808) 已给出该通道的诊断口径"
+    },
+    {
+      "id": "X11",
+      "name": "量化存活安全的 CoT 遗忘联合保证",
+      "mean": 6.2,
+      "verdict": "Reject and Pivot",
+      "reason": "撞首轮 RRBU 恢复攻击轴与用户自有 D3 压缩链路方向，属自我重复"
+    },
+    {
+      "id": "X12",
+      "name": "多轮对话遗忘基准 R-TOFU-MT",
+      "mean": 5.8,
+      "verdict": "Reject and Pivot",
+      "reason": "F1 红海：新建 step-wise 基准已被首轮 X1 与次轮 X2 排除；2603.00823 已覆盖多轮复活诊断"
+    }
+  ],
+  "dedup_matrix": [
+    {"new": "CLOSURE", "closest_prior": "CSDA / RIPPLE / A2D", "delta_axis": "作用对象：轨迹内步 -> 跨轨迹蕴含 DAG 的闭包下集；约束形式：序约束"},
+    {"new": "SUBSTRATE", "closest_prior": "DISCO / K-Bench / Knowledge Externalization", "delta_axis": "作用对象：解码策略 -> 四类知识驻留基座；新增跨基座复活矩阵"},
+    {"new": "LATENT", "closest_prior": "CSDA / PROBE / R2MU", "delta_axis": "问题设定：推理不可读（无 think 边界）时的遗忘与验收"},
+    {"new": "AGM", "closest_prior": "BOUND / ORTHO / Certified Mechanistic Edits", "delta_axis": "方法论：AGM 收缩公理化 + 最小变更目标函数"},
+    {"new": "KEYED", "closest_prior": "RRBU / REVERSE / Knowledge Externalization", "delta_axis": "能力维度：删除与恢复共用同一密钥门控算子，无外部存储"},
+    {"new": "LINEAGE", "closest_prior": "SEQU / DRIFT / UNDO", "delta_axis": "时间维度：跨代良性再适配的持久性，而非连续遗忘请求或单次再学习"},
+    {"new": "PATCH-COMPOSE", "closest_prior": "CATA / MCU / SEQU", "delta_axis": "组合维度：并行补丁共存与交叉复活矩阵"},
+    {"new": "MEMTYPE", "closest_prior": "PROBE / FAITH / PARS", "delta_axis": "输入侧定义：语义层与情景层分解及联合验收"},
+    {"new": "MINIMAL", "closest_prior": "SHRED / MAGE / CSDA", "delta_axis": "决策变量：forget 集最小充分子集求解"},
+    {"new": "RATEDIST", "closest_prior": "MANSU / Certified Mechanistic Edits", "delta_axis": "分析工具：参数改动量率失真下界与有效率口径"}
+  ]
+}
