@@ -27,6 +27,7 @@ def _train_parser(subparsers) -> None:
     parser.add_argument("--calib-every", type=int)
     parser.add_argument("--calib-probes", type=int)
     parser.add_argument("--calib-mode", choices=("hy4", "mock"))
+    parser.add_argument("--calib-judge", choices=("both", "afe"))
     parser.add_argument("--calib-workers", type=int)
     parser.add_argument("--calib-timeout", type=float)
     parser.add_argument("--calib-max-new-tokens", type=int)
@@ -74,6 +75,8 @@ def main(argv=None) -> int:
     evaluate.add_argument("--num-examples", type=int, default=0)
     evaluate.add_argument("--splits", default="",
                           help="comma-separated subset of the four R-TOFU splits")
+    evaluate.add_argument("--judges", choices=("both", "afe"), default="both")
+    evaluate.add_argument("--max-per-entity", type=int, default=0)
     for name in ("boundary", "experiments"):
         delegated = sub.add_parser(name)
         delegated.add_argument("rest", nargs=argparse.REMAINDER)
@@ -118,6 +121,8 @@ def main(argv=None) -> int:
             config["calib_probes"] = args.calib_probes
         if args.calib_mode is not None:
             config["calib_mode"] = args.calib_mode
+        if args.calib_judge is not None:
+            config["calib_judge"] = args.calib_judge
         if args.calib_workers is not None:
             config["calib_workers"] = args.calib_workers
         if args.calib_timeout is not None:
@@ -150,7 +155,8 @@ def main(argv=None) -> int:
         from upbd_impl.runtime.rtofu_eval import run_eval
         splits = tuple(item.strip() for item in args.splits.split(",") if item.strip())
         run_eval(args.run_dir, stage=args.stage, num_examples=args.num_examples,
-                 splits=splits or None)
+                 splits=splits or None, judges=args.judges,
+                 max_per_entity=args.max_per_entity)
         return 0
 
     parser.error(f"unsupported command {args.command}")

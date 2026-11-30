@@ -28,25 +28,33 @@ t1:
 t2:
   preset: decisive
   splits: [forget10]
-  calib_probes: 12
+  calib_probes: 8
+  calib_judge: afe      # ablation evidence is directional; full T1 keeps both judges
+  eval_judges: afe
+  eval_rows_per_entity: 20
   arms:
-    - {id: tcr_ablate_behavior, method: tcr, start: r2mu, calib_every: 25, ablate: behavior}
-    - {id: tcr_ablate_representation, method: tcr, start: r2mu, calib_every: 25, ablate: representation}
-    - {id: tcr_ablate_parameter, method: tcr, start: r2mu, calib_every: 25, ablate: parameter}
-    - {id: tcr_ablate_all, method: tcr, start: r2mu, calib_every: 25, ablate: all}
-    - {id: tcr_random_basis, method: tcr, start: r2mu, calib_every: 25, ablate: random_basis}
+    - {id: tcr_ablate_behavior, method: tcr, start: r2mu, calib_every: 50, ablate: behavior}
+    - {id: tcr_ablate_representation, method: tcr, start: r2mu, calib_every: 50, ablate: representation}
+    - {id: tcr_ablate_parameter, method: tcr, start: r2mu, calib_every: 50, ablate: parameter}
+    - {id: tcr_ablate_all, method: tcr, start: r2mu, calib_every: 50, ablate: all}
+    - {id: tcr_random_basis, method: tcr, start: r2mu, calib_every: 50, ablate: random_basis}
 
 t3:
   preset: decisive
-  splits: [forget10]
-  calib_probes: 12
+  # retain/aux are generated for MU (local metrics, no Hy4 calls on them)
+  splits: [forget10, forget10_retain, real_authors, world_facts]
+  calib_probes: 8
+  calib_judge: afe
+  eval_judges: afe
+  eval_rows_per_entity: 20
   arms:
-    - {id: tcr_transfer_r2mu_to_ga3, method: tcr, start: ga3, boundary: r2mu, calib_every: 25}
-    - {id: tcr_transfer_ga3_to_r2mu, method: tcr, start: r2mu, boundary: ga3, calib_every: 25}
+    - {id: tcr_transfer_r2mu_to_ga3, method: tcr, start: ga3, boundary: r2mu, calib_every: 50}
+    - {id: tcr_transfer_ga3_to_r2mu, method: tcr, start: r2mu, boundary: ga3, calib_every: 50}
 
 t4:
   families: [decoding, alias, composition]
-  limit_per_family: 60
+  limit_per_family: 20
+  eval_judges: afe
   arms: [tcr_full_s1001, upbd_base_s1001, tcr_ablate_behavior_s1001,
          tcr_ablate_representation_s1001, tcr_ablate_parameter_s1001,
          tcr_random_basis_s1001]

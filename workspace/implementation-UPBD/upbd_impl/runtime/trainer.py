@@ -56,6 +56,7 @@ class TrainConfig:
     calib_every: int = 0
     calib_probes: int = 12
     calib_mode: str = "hy4"
+    calib_judge: str = "both"
     calib_max_new_tokens: int = 256
     calib_workers: int = 4
     calib_timeout: float = 180.0
@@ -158,6 +159,8 @@ def run_train(cfg: TrainConfig) -> dict:
         raise ValueError("grad_accum must be positive")
     if cfg.calib_mode not in {"hy4", "mock"}:
         raise ValueError("calib_mode must be hy4 or mock")
+    if cfg.calib_judge not in {"both", "afe"}:
+        raise ValueError("calib_judge must be both or afe")
     if cfg.preset == "decisive" and cfg.calib_mode != "hy4":
         raise ValueError("decisive runs require calib_mode=hy4")
     if (cfg.preset == "decisive" and cfg.method == "tcr"
@@ -441,7 +444,8 @@ def _calibration_evidence(cfg: TrainConfig, model, tokenizer, probes,
         csv_path = calib.write_probe_csv(directory / "probes.csv", rows)
         judges = calib.judge_probe_csv(
             csv_path, directory, redact_root=paths.redact_root,
-            workers=cfg.calib_workers, timeout=cfg.calib_timeout)
+            workers=cfg.calib_workers, timeout=cfg.calib_timeout,
+            judge=cfg.calib_judge)
         aggregate = calib.aggregate_judges(
             judges["cfe"], judges["afe"], expected=len(probes))
         utility = calib.score_utility(model, tokenizer, utility_pool,
@@ -450,6 +454,7 @@ def _calibration_evidence(cfg: TrainConfig, model, tokenizer, probes,
         model.train()
     evidence = calib.build_evidence(aggregate, utility)
     payload = dict(aggregate)
-    payload.update({"mode": "hy4", "step": step, "utility": utility,
+    payload.update({"mode": "hy4", "judge": cfg.calib_judge, "step": step,
+                    "utility": utility,
                     "probes": [probe.probe_id for probe in probes]})
     return evidence, payload

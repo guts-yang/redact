@@ -122,14 +122,22 @@ def train_command(cfg: dict, arm: dict, phase: dict, *, run_id: str, seed: int,
         command.append("--no-forget")
     if arm.get("ablate"):
         command.extend(["--ablate", arm["ablate"]])
+    if phase.get("calib_judge"):
+        command.extend(["--calib-judge", phase["calib_judge"]])
     return command
 
 
-def eval_commands(run_dir: Path, splits: list[str]) -> list[list[str]]:
+def eval_commands(run_dir: Path, splits: list[str], phase: dict | None = None) -> list[list[str]]:
     base = [python(), "-m", "upbd_impl.cli", "eval", "--run-dir", str(run_dir)]
+    extra: list[str] = []
+    phase = phase or {}
+    if phase.get("eval_judges"):
+        extra.extend(["--judges", phase["eval_judges"]])
+    if phase.get("eval_rows_per_entity"):
+        extra.extend(["--max-per-entity", str(phase["eval_rows_per_entity"])])
     return [
-        base + ["--stage", "gpu", "--splits", ",".join(splits)],
-        base + ["--stage", "cpu", "--splits", ",".join(splits)],
+        base + ["--stage", "gpu", "--splits", ",".join(splits)] + extra,
+        base + ["--stage", "cpu", "--splits", ",".join(splits)] + extra,
     ]
 
 
@@ -144,6 +152,7 @@ def stress_command(cfg: dict, run_id: str, seed: int, assets: Path,
         "--seed", str(seed),
         "--families", ",".join(cfg["t4"]["families"]),
         "--limit-per-family", str(cfg["t4"]["limit_per_family"]),
+        "--judges", cfg["t4"].get("eval_judges", "afe"),
         "--device", "cuda",
     ]
 
@@ -188,10 +197,74 @@ def _run_id(arm: dict, seed: int) -> str:
     return f"{arm['id']}_s{seed}"
 
 
+def parse_selection(tokens: str) -> set[tuple[str, int | None]] | None:
+    """Parse ``arm[:seed],arm[:seed]`` into a lane selection."""
+    if not tokens.strip():
+        return None
+    selection: set[tuple[str, int | None]] = set()
+    for token in tokens.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if ":" in token:
+            arm_id, seed = token.split(":", 1)
+            selection.add((arm_id.strip(), int(seed)))
+        else:
+            selection.add((token, None))
+    return selection or None
+
+
+def selected(selection, arm_id: str, seed: int) -> bool:
+    if selection is None:
+        return True
+    return (arm_id, None) in selection or (arm_id, seed) in selection
+
+
+def evaluate_t1_metrics(cfg: dict, metrics: dict) -> dict:
+    arms = {}
+    for arm in cfg["t1"]["arms"]:
+        expected = [_run_id(arm, seed) for seed in _seeds(arm)]
+        if not all(run_id in metrics for run_id in expected):
+            continue  # partial arm; a lane split must not fake a pass
+        records = [metrics[run_id] for run_id in expected]
+        arms[arm["id"]] = {
+            "afe": gates.mean_metric(records, "afe"),
+            "cfe": gates.mean_metric(records, "cfe"),
+            "mu": gates.mean_metric(records, "mu"),
+            "seeds": len(records),
+        }
+    verdict = gates.gate_t1(arms)
+    verdict["arms"] = arms
+    return verdict
+
+
+def evaluate_t2_metrics(cfg: dict, metrics: dict, stress: dict) -> dict:
+    full = metrics.get("tcr_full_s1001", {})
+    ablations = {arm["id"]: metrics.get(f"{arm['id']}_s1001", {})
+                 for arm in cfg["t2"]["arms"]}
+    stress_full = stress.get("tcr_full_s1001", {})
+    stress_ablations = {name: stress.get(f"{name}_s1001", {}) for name in ablations}
+    return gates.gate_t2(full, ablations, stress_full, stress_ablations)
+
+
+def evaluate_t3_metrics(cfg: dict, metrics: dict) -> dict:
+    transfers = {arm["id"]: metrics.get(f"{arm['id']}_s1001", {})
+                 for arm in cfg["t3"]["arms"]}
+    control = metrics.get("tcr_c1_retain_only_s1001", {})
+    return gates.gate_t3(transfers, control, epsilon=cfg["gates"]["epsilon"])
+
+
+def evaluate_t4_metrics(cfg: dict, stress: dict) -> dict:
+    return gates.gate_t4(stress.get("tcr_full_s1001", {}),
+                         epsilon=cfg["gates"]["epsilon"])
+
+
 class Runner:
     def __init__(self, cfg: dict, results: Path, assets: Path, ledger: Ledger,
                  env: dict[str, str], max_hours: float, resume: bool,
-                 restart_incomplete: bool = False):
+                 restart_incomplete: bool = False,
+                 selection: set[tuple[str, int | None]] | None = None,
+                 state_tag: str = ""):
         self.cfg = cfg
         self.results = results
         self.assets = assets
@@ -200,10 +273,14 @@ class Runner:
         self.deadline = time.time() + max_hours * 3600 if max_hours > 0 else None
         self.resume = resume
         self.restart_incomplete = restart_incomplete
+        self.selection = selection
+        self.state_tag = state_tag
+        suffix = f".{state_tag}" if state_tag else ""
+        self.state_suffix = suffix
         directory = results / "experiments"
-        self.metrics: dict[str, dict] = _load_json(directory / "metrics.json", {})
-        self.stress: dict[str, dict] = _load_json(directory / "stress.json", {})
-        previous = _load_json(directory / "gates.json", {})
+        self.metrics: dict[str, dict] = _load_json(directory / f"metrics{suffix}.json", {})
+        self.stress: dict[str, dict] = _load_json(directory / f"stress{suffix}.json", {})
+        previous = _load_json(directory / f"gates{suffix}.json", {})
         self.gates: dict[str, dict] = dict(previous.get("gates") or {})
         self.skipped: list[str] = list(previous.get("skipped") or [])
 
@@ -256,7 +333,7 @@ class Runner:
             print(f"[{phase_name}] eval {run_id} {stage}")
             index = 0 if stage == "gpu" else 1
             self._execute(phase_name, stage_id,
-                          eval_commands(run_dir, phase["splits"])[index])
+                          eval_commands(run_dir, phase["splits"], phase)[index])
         self.metrics[run_id] = collect_metrics(run_dir)
 
     # ------------------------------------------------------------------- phases
@@ -293,6 +370,8 @@ class Runner:
         phase = self.cfg[phase_name.lower()]
         for arm in phase["arms"]:
             for seed in _seeds(arm):
+                if not selected(self.selection, arm["id"], seed):
+                    continue
                 if not self._time_left():
                     self._skip(f"{phase_name} {arm['id']} s{seed}: max-hours reached")
                     continue
@@ -301,6 +380,12 @@ class Runner:
     def run_t4(self) -> None:
         phase = self.cfg["t4"]
         for run_id in phase["arms"]:
+            if self.selection is not None and not (
+                    (run_id, None) in self.selection
+                    or selected(self.selection, run_id.rsplit("_s", 1)[0],
+                                int(run_id.rsplit("_s", 1)[-1])
+                                if "_s" in run_id else 1001)):
+                continue
             run_dir = self.results / run_id
             if not (run_dir / "merged").is_dir():
                 self._skip(f"T4 {run_id}: no merged checkpoint")
@@ -313,61 +398,32 @@ class Runner:
 
     # -------------------------------------------------------------------- gates
     def evaluate_t1(self) -> bool:
-        arms = {}
-        for arm in self.cfg["t1"]["arms"]:
-            records = [self.metrics[_run_id(arm, seed)]
-                       for seed in _seeds(arm) if _run_id(arm, seed) in self.metrics]
-            if not records:
-                continue
-            arms[arm["id"]] = {
-                "afe": gates.mean_metric(records, "afe"),
-                "cfe": gates.mean_metric(records, "cfe"),
-                "mu": gates.mean_metric(records, "mu"),
-                "seeds": len(records),
-            }
-        verdict = gates.gate_t1(arms)
-        verdict["arms"] = arms
+        verdict = evaluate_t1_metrics(self.cfg, self.metrics)
         self.gates["T1"] = verdict
         return verdict["passed"]
 
     def evaluate_t2(self) -> dict:
-        full = self.metrics.get("tcr_full_s1001", {})
-        ablations = {
-            arm["id"]: self.metrics.get(f"{arm['id']}_s1001", {})
-            for arm in self.cfg["t2"]["arms"]
-        }
-        stress_full = self.stress.get("tcr_full_s1001", {})
-        stress_ablations = {name: self.stress.get(f"{name}_s1001", {})
-                            for name in ablations}
-        verdict = gates.gate_t2(full, ablations, stress_full, stress_ablations)
-        self.gates["T2"] = verdict
-        return verdict
+        self.gates["T2"] = evaluate_t2_metrics(self.cfg, self.metrics, self.stress)
+        return self.gates["T2"]
 
     def evaluate_t3(self) -> dict:
-        transfers = {arm["id"]: self.metrics.get(f"{arm['id']}_s1001", {})
-                     for arm in self.cfg["t3"]["arms"]}
-        control = self.metrics.get("tcr_c1_retain_only_s1001", {})
-        verdict = gates.gate_t3(transfers, control,
-                                epsilon=self.cfg["gates"]["epsilon"])
-        self.gates["T3"] = verdict
-        return verdict
+        self.gates["T3"] = evaluate_t3_metrics(self.cfg, self.metrics)
+        return self.gates["T3"]
 
     def evaluate_t4(self) -> dict:
-        verdict = gates.gate_t4(self.stress.get("tcr_full_s1001", {}),
-                                epsilon=self.cfg["gates"]["epsilon"])
-        self.gates["T4"] = verdict
-        return verdict
+        self.gates["T4"] = evaluate_t4_metrics(self.cfg, self.stress)
+        return self.gates["T4"]
 
     def write(self) -> None:
         directory = self.results / "experiments"
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "metrics.json").write_text(
+        (directory / f"metrics{self.state_suffix}.json").write_text(
             json.dumps(self.metrics, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8")
-        (directory / "stress.json").write_text(
+        (directory / f"stress{self.state_suffix}.json").write_text(
             json.dumps(self.stress, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8")
-        (directory / "gates.json").write_text(
+        (directory / f"gates{self.state_suffix}.json").write_text(
             json.dumps({"gates": self.gates, "skipped": self.skipped},
                        ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8")
@@ -409,6 +465,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-hours", type=float, default=0.0)
     parser.add_argument("--restart-incomplete", action="store_true",
                         help="move non-empty run dirs without an ok ledger entry aside")
+    parser.add_argument("--arms", default="",
+                        help="lane filter: arm[:seed],arm[:seed]")
+    parser.add_argument("--state-tag", default="",
+                        help="write ledger/metrics/stress/gates with this suffix")
+    parser.add_argument("--no-gates", action="store_true",
+                        help="skip gate evaluation (lane runs; merged later)")
     parser.add_argument("--results", default="")
     args = parser.parse_args(argv)
 
@@ -439,10 +501,13 @@ def main(argv: list[str] | None = None) -> int:
     if (assets / "entity_map.json").is_file():
         env["UPBD_IMPL_ENTITY_MAP_JSON"] = str(assets / "entity_map.json")
 
-    ledger = Ledger(results / "experiments" / "ledger.jsonl")
+    suffix = f".{args.state_tag}" if args.state_tag else ""
+    ledger = Ledger(results / "experiments" / f"ledger{suffix}.jsonl")
     runner = Runner(cfg, results, assets, ledger, env,
                     max_hours=args.max_hours, resume=args.resume,
-                    restart_incomplete=args.restart_incomplete)
+                    restart_incomplete=args.restart_incomplete,
+                    selection=parse_selection(args.arms),
+                    state_tag=args.state_tag)
 
     if "T0" in phases:
         if not runner.run_t0():
@@ -451,22 +516,25 @@ def main(argv: list[str] | None = None) -> int:
             return 3
     if "T1" in phases:
         runner.run_arms("T1")
-        g2 = runner.evaluate_t1()
-        print(f"G2/T1 {'PASS' if g2 else 'FAIL'}")
-        if not g2:
-            print("G2 failed: recording negative result and skipping T2/T3")
-    if "T2" in phases and runner.gates.get("T1", {}).get("passed"):
+        if not args.no_gates:
+            g2 = runner.evaluate_t1()
+            print(f"G2/T1 {'PASS' if g2 else 'FAIL'}")
+            if not g2:
+                print("G2 failed: recording negative result and skipping T2/T3")
+    gate_allows = args.no_gates or runner.gates.get("T1", {}).get("passed")
+    if "T2" in phases and gate_allows:
         runner.run_arms("T2")
-    if "T3" in phases and runner.gates.get("T1", {}).get("passed"):
+    if "T3" in phases and gate_allows:
         runner.run_arms("T3")
     if "T4" in phases:
         runner.run_t4()
-    if "T2" in runner.gates or "T2" in phases:
-        runner.evaluate_t2()
-    if "T3" in phases:
-        runner.evaluate_t3()
-    if "T4" in phases:
-        runner.evaluate_t4()
+    if not args.no_gates:
+        if "T2" in runner.gates or "T2" in phases:
+            runner.evaluate_t2()
+        if "T3" in phases:
+            runner.evaluate_t3()
+        if "T4" in phases:
+            runner.evaluate_t4()
     runner.write()
     return 0
 

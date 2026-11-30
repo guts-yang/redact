@@ -41,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dtype", default="bf16")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--tokenizer", default="")
+    parser.add_argument("--judges", choices=("both", "afe"), default="afe")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=180.0)
     args = parser.parse_args(argv)
@@ -82,7 +83,8 @@ def main(argv: list[str] | None = None) -> int:
             csv_path = calib.write_probe_csv(directory / "probes.csv", generated)
             judges = calib.judge_probe_csv(
                 csv_path, directory, redact_root=paths.redact_root,
-                workers=args.workers, timeout=args.timeout)
+                workers=args.workers, timeout=args.timeout,
+                judge=args.judges)
             result = calib.aggregate_judges(
                 judges["cfe"], judges["afe"], expected=len(family_probes))
             aggregate[family] = result

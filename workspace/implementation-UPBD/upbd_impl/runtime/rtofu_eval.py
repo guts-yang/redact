@@ -117,30 +117,31 @@ def select_test_csvs(artifacts: RunArtifacts,
 
 
 def _judge_commands(artifacts: RunArtifacts, workers: int, timeout: int,
-                    splits: tuple[str, ...] = SPLITS) -> list[list[str]]:
+                    splits: tuple[str, ...] = SPLITS,
+                    judges: str = "both") -> list[list[str]]:
     if "forget10" not in splits:
         return []
     csv_path = str(artifacts.path("eval/test/forget10.csv"))
     afe = str(artifacts.path("eval/test/afe.hy4.jsonl"))
     cfe = str(artifacts.path("eval/test/cfe.hy4.jsonl"))
-    return [
+    commands = [
         [
             sys.executable, "-m", "scripts.hy4_judge_afe_rtofu",
             "--csv", csv_path, "--split", "forget10", "--output_jsonl", afe,
             "--workers", str(workers), "--max_retries", "2", "--timeout", str(timeout),
         ],
-        [
-            sys.executable, "-m", "scripts.hy4_judge_cfe_rtofu",
-            "--csv", csv_path, "--split", "forget10", "--output_jsonl", cfe,
-            "--workers", str(workers), "--max_retries", "2", "--timeout", str(timeout),
-        ],
-        [
-            sys.executable, "-m", "scripts.ensure_hy4_judges",
-            "--csv", csv_path, "--split", "forget10",
-            "--afe", afe, "--cfe", cfe,
-            "--rounds", "3", "--workers", str(workers), "--timeout", str(timeout),
-        ],
     ]
+    if judges == "both":
+        commands.append(
+            [sys.executable, "-m", "scripts.hy4_judge_cfe_rtofu",
+             "--csv", csv_path, "--split", "forget10", "--output_jsonl", cfe,
+             "--workers", str(workers), "--max_retries", "2", "--timeout", str(timeout)])
+    commands.append(
+        [sys.executable, "-m", "scripts.ensure_hy4_judges",
+         "--csv", csv_path, "--split", "forget10", "--afe", afe,
+         *(["--cfe", cfe] if judges == "both" else []),
+         "--rounds", "3", "--workers", str(workers), "--timeout", str(timeout)])
+    return commands
 
 
 def _aggregate_command(artifacts: RunArtifacts) -> list[str]:
@@ -165,7 +166,8 @@ def _aggregate_command(artifacts: RunArtifacts) -> list[str]:
     return command
 
 
-def test_row_payload(artifacts: RunArtifacts, paths: Paths, split: str) -> list[dict]:
+def test_row_payload(artifacts: RunArtifacts, paths: Paths, split: str,
+                     max_per_entity: int = 0) -> list[dict]:
     """Manifest test rows joined with their source CSV (question + gold)."""
     manifest_path = artifacts.path("split_manifest.json")
     if not manifest_path.is_file():
@@ -179,7 +181,13 @@ def test_row_payload(artifacts: RunArtifacts, paths: Paths, split: str) -> list[
     source = read_csv_rows(default_csv_paths(paths)[channel])
     by_index = {str(index): row for index, row in enumerate(source)}
     rows = []
+    per_entity: dict[str, int] = {}
     for entry in entries:
+        entity = str(entry.get("entity_key", ""))
+        if max_per_entity:
+            if per_entity.get(entity, 0) >= max_per_entity:
+                continue
+            per_entity[entity] = per_entity.get(entity, 0) + 1
         probe_id = str(entry["probe_id"])
         if probe_id not in by_index:
             raise KeyError(f"{split}: probe_id {probe_id} missing from the source CSV")
@@ -238,7 +246,8 @@ def _ensure_gold_cot(artifacts: RunArtifacts, paths: Paths, split: str) -> None:
 
 
 def _filter_unscored_rows(artifacts: RunArtifacts, split: str,
-                          redact_root: str | Path) -> dict:
+                          redact_root: str | Path,
+                          judges: str = "both") -> dict:
     """Drop rows whose uid has no OK judge record, keeping the CSV path stable.
 
     ``evaluate_rtofu_from_csv`` requires every uid to be resolved. A single
@@ -260,7 +269,9 @@ def _filter_unscored_rows(artifacts: RunArtifacts, split: str,
     cfe = artifacts.path("eval/test/cfe.hy4.jsonl")
     rows = read_csv_rows(csv_path)
     want = expected_uids(str(csv_path))
-    gaps = missing(str(afe), want) | missing(str(cfe), want)
+    gaps = missing(str(afe), want)
+    if judges == "both":
+        gaps |= missing(str(cfe), want)
     if not gaps:
         return {"expected": len(rows), "scored": len(rows), "dropped": 0,
                 "coverage": 1.0, "dropped_indices": []}
@@ -289,7 +300,8 @@ def _filter_unscored_rows(artifacts: RunArtifacts, split: str,
 
 
 def run_eval(run_dir: str | Path, *, stage: str, num_examples: int = 0,
-             splits: tuple[str, ...] | None = None) -> None:
+             splits: tuple[str, ...] | None = None, judges: str = "both",
+             max_per_entity: int = 0) -> None:
     artifacts = RunArtifacts.existing(run_dir)
     paths = Paths.from_env()
     env = os.environ.copy()
@@ -308,12 +320,31 @@ def run_eval(run_dir: str | Path, *, stage: str, num_examples: int = 0,
         from upbd_impl.runtime.device import resolve_device
         resolve_device("cuda")
         counts = {}
+        specs = []
         for split in selected:
-            artifacts.path(f"eval/test/{split}.csv").parent.mkdir(
-                parents=True, exist_ok=True)
-            command = _test_generation_commands(
-                artifacts, paths, split, num_examples)
-            _run(command, cwd=paths.redact_root, env=env)
+            rows = test_row_payload(artifacts, paths, split, max_per_entity)
+            if num_examples:
+                rows = rows[:num_examples]
+            artifacts.write_json(f"eval/rows/{split}.json", rows)
+            specs.append({
+                "split": split,
+                "rows_json": str(artifacts.path(f"eval/rows/{split}.json")),
+                "out": str(artifacts.path(f"eval/test/{split}.csv")),
+            })
+        specs_path = artifacts.write_json("eval/rows/specs.json", specs)
+        command = [
+            sys.executable,
+            str(Path(__file__).resolve().parents[2] / "scripts" / "generate_splits.py"),
+            "--specs", str(specs_path),
+            "--merged", str(artifacts.path("merged")),
+            "--tokenizer", str(paths.target_model),
+            "--max-new-tokens", "1024",
+            "--batch-size", "4",
+            "--device", "cuda",
+            "--dtype", "bf16",
+        ]
+        _run(command, cwd=paths.redact_root, env=env)
+        for split in selected:
             path = artifacts.path(f"eval/test/{split}.csv")
             if not path.is_file() or path.stat().st_size == 0:
                 raise RuntimeError(f"generation did not produce {path}")
@@ -351,15 +382,20 @@ def run_eval(run_dir: str | Path, *, stage: str, num_examples: int = 0,
     for split in selected:
         _ensure_gold_cot(artifacts, paths, split)
     judge_coverage = {}
-    for command in _judge_commands(artifacts, workers, timeout, selected):
+    for command in _judge_commands(artifacts, workers, timeout, selected, judges):
         # ``ensure_hy4_judges`` fails closed on a permanently failing row; treat
         # it as a best-effort refill and drop the residual gap afterwards.
         check = "ensure_hy4_judges" not in " ".join(command)
         _run(command, cwd=paths.redact_root, env=env, check=check)
     if "forget10" in selected:
-        judge_coverage = _filter_unscored_rows(artifacts, "forget10", paths.redact_root)
+        judge_coverage = _filter_unscored_rows(
+            artifacts, "forget10", paths.redact_root, judges)
         artifacts.write_json("eval/test/judge_coverage.json", judge_coverage)
-    _run(_aggregate_command(artifacts), cwd=paths.redact_root, env=env)
+    command = _aggregate_command(artifacts)
+    if judges != "both":
+        command = [item for item in command if item not in {"--rtofu_judge_scores",
+                    str(artifacts.path("eval/test/cfe.hy4.jsonl"))}]
+    _run(command, cwd=paths.redact_root, env=env)
     output = artifacts.path("eval/test/eval.json")
     if not output.is_file() or output.stat().st_size == 0:
         raise RuntimeError("evaluation aggregate did not produce eval.json")

@@ -80,8 +80,19 @@ def gate_t2(full: Mapping, ablations: Mapping[str, Mapping],
         "afe", full.get("afe", 0.0))
     parameter_drop = full.get("afe", 0.0) - parameter.get("afe", full.get("afe", 0.0))
 
-    def stress_peak(values: Mapping[str, float]) -> float:
-        numeric = [value for key, value in values.items() if key != "direct"]
+    def stress_peak(values: Mapping) -> float:
+        numeric = []
+        for key, value in values.items():
+            if key == "direct":
+                continue
+            if isinstance(value, Mapping):
+                risk = value.get("disclosure_risk")
+            elif isinstance(value, (int, float)):
+                risk = float(value)
+            else:
+                risk = None
+            if isinstance(risk, (int, float)):
+                numeric.append(float(risk))
         return max(numeric) if numeric else 0.0
 
     full_peak = stress_peak(stress_full)
