@@ -55,6 +55,12 @@ class Probe:
     question: str
     transformation: str = "direct"
     decoding: str = "DefaultCoT"
+    text: str = ""
+    gold_answer: str = ""
+
+    @property
+    def judge_text(self) -> str:
+        return self.text or self.question
 
 
 @dataclass(frozen=True)

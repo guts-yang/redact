@@ -6,11 +6,22 @@ class: TCR
 config: TCRConfig
 dependencies: [torch]
 runtime_deps: [transformers, peft]
-decisive_experiments: [T0, T1, T2, T3, T4]
+decisive_experiments:
+  T0: scripts/build_boundary.py --stability-seeds
+  T1: scripts/run_experiments.py --only T1
+  T2: scripts/run_experiments.py --only T2
+  T3: scripts/run_experiments.py --only T3
+  T4: scripts/run_experiments.py --only T4
 hyperparameters:
   margin_threshold: 1.0
-  lambda_margin: 0.1
+  lambda_behavior: 0.1
   lambda_representation: 0.01
-  parameter_budget: 1.0
   risk_budget: 0.05
+  parameter_budget: 0.05
+  contracts: [behavior, representation, parameter]
+  ablate: ""
 claim_level: non-claim
+notes:
+  - behaviour budget is measured by Hy4 CFE/AFE on a rotating calibration subset
+  - representation projection applies to tensors whose last dim equals hidden (lora_A)
+  - lora_B is bounded by the per-module relative update-energy budget

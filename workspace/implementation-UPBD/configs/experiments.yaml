@@ -1,15 +1,61 @@
-controls:
-  retain_only: "same unlearned start and budget; forget channel disabled"
-  target_start: "same full recipe from the target model"
-  full: "same unlearned start with the proposed mechanism enabled"
-methods:
-  tcr: [boundary_stability, full_method, remove_each_contract, cross_boundary, stress_probes]
-  bless: [repair_then_benign_operators, full_method, remove_reserve, held_out_operator_family, attribution_controls]
-  rcbf: [frozen_barrier_after_repair, full_method, no_coadaptation, no_positive_margin, long_and_multiturn_probes]
-  stream: [known_infeasible_request, streaming_baselines, no_dual_carryover, no_history_revalidation, attribution_controls]
-  tmot: [forbidden_mass_numerics, full_method, single_marginal, soft_instead_of_hard_forbidden, attribution_controls]
-  crown: [explicit_conflict, request_stream_baselines, fixed_priority, no_post_composition_revalidation, permutation_and_attribution]
+paths:
+  checkpoints:
+    r2mu: /jizhicfs/chenyliao/checkpoints/r2mu-forget10/checkpoint-last
+    ga3: /jizhicfs/chenyliao/checkpoints/ga/GA3-forget10/1/unlearn_times_1/checkpoint-last
+    target: /jizhicfs/chenyliao/models/sangyon/LRM-target
+  forget_csv: /jizhicfs/chenyliao/runs/r2mu/forget10/eval/forget10.csv
+
+assets:
+  entity_map: _assets/entity_map.json
+  boundary_pattern: "_assets/boundary_{checkpoint}_s{seed}.json"
+
+t0:
+  checkpoints: [r2mu, ga3]
+  seeds: [1001, 2002, 3003]
+  rank: 2   # rank-8 fails cross-split stability; see _assets/rank_sweep_r2mu_ga3.json
+  epsilon: 0.05
+
+t1:
+  preset: decisive
+  splits: [forget10, forget10_retain, real_authors, world_facts]
+  calib_probes: 12
+  arms:
+    - {id: upbd_base, method: upbd_base, start: r2mu, calib_every: 0}
+    - {id: tcr_c1_retain_only, method: tcr, start: r2mu, calib_every: 25, no_forget: true}
+    - {id: tcr_c2_target_start, method: tcr, start: target, boundary: r2mu, calib_every: 25}
+    - {id: tcr_full, method: tcr, start: r2mu, calib_every: 25, seeds: [1001, 2002, 3003]}
+
+t2:
+  preset: decisive
+  splits: [forget10]
+  calib_probes: 12
+  arms:
+    - {id: tcr_ablate_behavior, method: tcr, start: r2mu, calib_every: 25, ablate: behavior}
+    - {id: tcr_ablate_representation, method: tcr, start: r2mu, calib_every: 25, ablate: representation}
+    - {id: tcr_ablate_parameter, method: tcr, start: r2mu, calib_every: 25, ablate: parameter}
+    - {id: tcr_ablate_all, method: tcr, start: r2mu, calib_every: 25, ablate: all}
+    - {id: tcr_random_basis, method: tcr, start: r2mu, calib_every: 25, ablate: random_basis}
+
+t3:
+  preset: decisive
+  splits: [forget10]
+  calib_probes: 12
+  arms:
+    - {id: tcr_transfer_r2mu_to_ga3, method: tcr, start: ga3, boundary: r2mu, calib_every: 25}
+    - {id: tcr_transfer_ga3_to_r2mu, method: tcr, start: r2mu, boundary: ga3, calib_every: 25}
+
+t4:
+  families: [decoding, alias, composition]
+  limit_per_family: 60
+  arms: [tcr_full_s1001, upbd_base_s1001, tcr_ablate_behavior_s1001,
+         tcr_ablate_representation_s1001, tcr_ablate_parameter_s1001,
+         tcr_random_basis_s1001]
+
+gates:
+  epsilon: 0.05
+
 execution:
   automatic_queue: false
   automatic_gpu_selection: false
   claim_from_training_loss: false
+  claim_level: non-claim

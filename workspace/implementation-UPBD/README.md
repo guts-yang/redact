@@ -2,33 +2,39 @@
 
 六个 UPBD proposal 的隔离实现：`TCR`、`BLESS`、`RCBF`、`STREAM`、`TMOT`、`CROWN`，另含 `upbd_base` 参考控制。
 
-**所有输出均为 diagnostic-only / non-claim。** proposal 的分数是机制分；本目录提供可测试的算法与训练/评测接线，不提供遗忘有效性、参数级擦除或投稿结论。
+**所有输出均为 diagnostic-only / non-claim。** proposal 的分数是机制分；本目录提供可测试的算法、边界资产生产、训练/评测接线与 T0–T4 实验矩阵，不提供遗忘有效性、参数级擦除或投稿结论。
 
 ## 1. 解耦结构
 
 ```text
 implementation-UPBD/
-  configs/                         # 共享协议、资源预设、实验控制
+  configs/                         # 共享协议、资源预设、实验臂与门控
   upbd_impl/
-    contracts.py                  # 无副作用类型与 Method 生命周期
-    registry.py                   # 静态方法注册，延迟 import
-    core/                         # 通用纯计算：margin、probe、controls、decision
-    runtime/                      # 数据、设备、模型、训练、产物、评测适配
+    contracts.py                   # 无副作用类型与 Method 生命周期
+    registry.py                    # 静态方法注册，延迟 import
+    core/                          # 纯计算：row 工具、margin、probe、boundary、decision、controls
+    runtime/                       # 数据、设备、模型、训练、校准证据、门控、产物、评测适配
     methods/<slug>/
-      core.py                     # 方法独立算法；torch + contracts/core
-      train.py                    # runtime 适配入口
-      method.yaml                 # 方法独立超参数
-      test_core.py                # 方法独立 CPU 不变量测试
-  scripts/selftest.py             # base + 六方法合成张量自检
-  scripts/check_env.py            # 只读环境/输入预检
-  tests/                          # 隔离、数据、产物、评测契约测试
+      core.py                      # 方法独立算法；torch + contracts/core
+      train.py                     # runtime 适配入口
+      method.yaml                  # 方法独立超参数
+      test_core.py                 # 方法独立 CPU 不变量测试
+  scripts/
+    build_entity_map.py            # CSV -> 20 实体映射（fail-closed）
+    build_boundary.py              # checkpoint 对 -> 三层边界资产 + T0 稳定性
+    eval_probes.py                 # 四族压力探针生成 + Hy4 判分
+    run_experiments.py             # T0–T4 串行 runner（闸门 / ledger / resume）
+    summarize_runs.py              # comparison + validation_report
+    selftest.py                    # base + 六方法合成张量自检
+    check_env.py                   # 只读环境/输入预检
+  tests/
 ```
 
-依赖方向为 `CLI -> registry -> method adapter -> method core`；runtime 提供训练与 I/O。方法 core 不 import 其他方法或 runtime，不直接生成文本、调用 Hy4、选择 GPU 或写结果。RCBF 的 barrier 参数组、STREAM/CROWN 的请求状态均通过统一 hook 管理。
+依赖方向为 `CLI -> registry -> method adapter -> method core`；method core 不 import runtime，不生成文本、不调用 Hy4、不选 GPU、不写结果。
 
 ## 2. 数据盘与独立产物路径
 
-默认输入均位于 `/jizhicfs/chenyliao/`，已逐个检查存在：
+默认输入均位于 `/jizhicfs/chenyliao/`：
 
 | 配置 | 默认值 |
 |---|---|
@@ -41,27 +47,26 @@ implementation-UPBD/
 
 模型和 CSV 只读。adapter、merged、split manifest、生成 CSV、Hy4 JSONL、日志和 summary 只能写入新的 run 目录；已存在且非空的 run 默认拒绝覆盖。
 
-### 实体切分
+### 实体切分（decisive 前置）
 
-现有 CSV 没有实体列，因此：
+现有 CSV 没有实体列。`scripts/build_entity_map.py` 从 `question + gold_answer` 恢复 20 个作者
+（频率筛选 + 唯一姓氏回退），校验「20 实体、每实体 ≥10 问、每题唯一归属」，否则 fail-closed
+并写 `<out>.diagnostics.json`。通过 `UPBD_IMPL_ENTITY_MAP_JSON` 注入。
 
-- `decisive` 默认 `split_mode=entity`，必须提供 `UPBD_IMPL_ENTITY_MAP_JSON`；JSON 格式为 `{normalized_question: entity_key}`。缺少映射会 fail closed。
-- `smoke` 默认 `split_mode=question`，只验证工程链路，manifest 明确写 `scientific_valid=false`。
-- `holdout` 仅用于显式 legacy 对照，manifest 标记 calibration/test overlap。
-
-训练只使用 manifest 的 train 分区；接受决策只能使用 calibration；评测在原始生成后，通过 `select_test_csvs` 只保留 test 行。小样本生成若未覆盖 test 行会明确失败，不会用训练行替代。
+`decisive` 必须使用 `split_mode=entity`；`smoke` 默认 `question` 只验证工程链路，manifest 标
+`scientific_valid=false`。
 
 ### 方法专用 JSON 输入
 
-真实实验所需的方法状态均通过显式文件注入，不用合成默认值代替：
-
 | 环境变量 | 内容与使用方 |
 |---|---|
-| `UPBD_IMPL_BOUNDARY_STATS_JSON` | `representation_sensitivity`（TCR 必需）、`parameter_weights`、`benign_operator_drops`（BLESS 必需）、`aliases`、`allow_concession` |
-| `UPBD_IMPL_REFERENCE_HIDDEN_JSON` | 参考表示的嵌套数组，TMOT decisive 必需 |
-| `UPBD_IMPL_REQUESTS_JSON` | 请求对象列表，包含 `request_id / forget / protect / aux / risk_budget / min_utility`，STREAM/CROWN decisive 必需 |
+| `UPBD_IMPL_BOUNDARY_STATS_JSON` | `sensitive_basis`（或 `representation_sensitivity`）、`parameter_weights`、`epsilon`、`surrogate_epsilon`；TCR 必需 |
+| `UPBD_IMPL_REFERENCE_HIDDEN_JSON` | 参考表示，TMOT decisive 必需 |
+| `UPBD_IMPL_REQUESTS_JSON` | 请求对象列表，STREAM/CROWN decisive 必需 |
 
-这些文件只读。缺少任一 decisive 必需字段都会在模型训练前 fail closed；smoke 的 `torch.roll`、零对偶等仅用于合成测试，不构成方法证据。
+`scripts/build_boundary.py` 是边界资产的唯一生产者：
+`--stability-seeds` 会在同一批前向上重建切分，输出 `boundary_stability.json`（T0）；
+否则输出单个 `boundary_s<seed>.json`。
 
 ## 3. CPU 与 dry-run
 
@@ -73,64 +78,110 @@ python scripts/selftest.py
 python -m unittest discover -s tests -v
 python -m unittest discover -s . -p 'test_core.py' -v
 python -m upbd_impl.cli train --method tcr --preset smoke --dry-run
-python -m upbd_impl.cli train --method rcbf --preset decisive --dry-run
+python scripts/run_experiments.py --dry-run --only all
 ```
 
 `list`、registry import 和 dry-run 不加载模型、不联网、不初始化 CUDA。
 
-## 4. 独立 GPU 接入
+## 4. GPU 接入与端到端流程
 
-必须显式指定一张**当前空闲**的 GPU。未设置 `CUDA_VISIBLE_DEVICES` 时，CUDA 训练直接失败；实现不会自动选卡、清空显存、启动/停止现有作业或加入既有队列。
-
-```bash
-CUDA_VISIBLE_DEVICES=<FREE_GPU> UPBD_IMPL_RESULTS=<NEW_RESULTS_ROOT> \
-python -m upbd_impl.cli train \
-  --method tcr --preset smoke --device cuda \
-  --run-id tcr_smoke_s1001 --save-merged
-```
-
-评测分为原始生成和 test-only 评分两段：
+必须显式指定一张当前空闲的 GPU；未设置 `CUDA_VISIBLE_DEVICES` 时 CUDA 训练直接失败。
 
 ```bash
-CUDA_VISIBLE_DEVICES=<FREE_GPU> python -m upbd_impl.cli eval \
-  --run-dir <RUN_DIR> --stage gpu --num-examples 4
+export UPBD_IMPL_RESULTS=<NEW_RESULTS_ROOT>
+export UPBD_IMPL_ENTITY_MAP_JSON=$UPBD_IMPL_RESULTS/_assets/entity_map.json
+
+# 1) 实体映射与边界资产
+python scripts/build_entity_map.py --forget-csv <forget10.csv> \
+  --out $UPBD_IMPL_RESULTS/_assets/entity_map.json
+CUDA_VISIBLE_DEVICES=0 python scripts/build_boundary.py \
+  --unlearned <unlearned> --target <target> --forget-csv <forget10.csv> \
+  --stability-seeds 1001,2002,3003 --rank 8 --epsilon 0.05 \
+  --out $UPBD_IMPL_RESULTS/_assets/boundary_r2mu --device cuda \
+  --entity-map $UPBD_IMPL_ENTITY_MAP_JSON
+
+# 2) 单臂训练 + 评测
+CUDA_VISIBLE_DEVICES=0 python -m upbd_impl.cli train --method tcr \
+  --preset decisive --device cuda --run-id tcr_full_s1001 \
+  --boundary $UPBD_IMPL_RESULTS/_assets/boundary_r2mu/boundary_s1001.json \
+  --calib-every 25 --calib-probes 12 --save-merged
+CUDA_VISIBLE_DEVICES=0 python -m upbd_impl.cli eval \
+  --run-dir <RUN_DIR> --stage gpu
 CUDA_VISIBLE_DEVICES="" python -m upbd_impl.cli eval \
   --run-dir <RUN_DIR> --stage cpu
+
+# 3) 全矩阵（门控 + ledger + resume）
+CUDA_VISIBLE_DEVICES=0 python scripts/run_experiments.py --only all --resume
+python scripts/summarize_runs.py
 ```
 
-评测需要训练时生成 `merged/`。完整实验建议使用全量生成；若 `num_examples` 未覆盖 test 分区，CPU 段会拒绝评分。Hy4 固定为唯一 judge；judge 覆盖不完整时不允许聚合。CPU 段强制 `CUDA_VISIBLE_DEVICES=""`，避免 MU 组件重新占卡。
+评测分两段：GPU 生成、CPU judge + 聚合。生成只跑 manifest 的 **test 行**（entity 切分下
+forget 80 / retain 80 / authors 20 / world 23），而不是整 split 400 行；prompt 格式与贪心解码
+不变，属于对 legacy 全 split 生成的成本优化，报告中已标注。`--splits` 可只跑 forget；
+MU 只在三份 MU CSV 都存在时计算。
 
 ## 5. 方法职责
 
 | 方法 | 独立算法资产 | 主要接入点 |
 |---|---|---|
 | `upbd_base` | 三源行为目标与普通 SFT | 参考控制、C1/C2、legacy parity |
-| `tcr` | 敏感方向投影、参数能量、三层契约接受 | `constrain_update`、calibration `accept` |
+| `tcr` | 边界资产消费、三层契约、校准接受、证书 | `prepare/constrain_update/accept/finalize` |
 | `bless` | 良性算子 margin 消耗、组合裕度、超域 `UNKNOWN` | 算子族准备、组合后接受 |
 | `rcbf` | 正裕度 barrier、轨迹 violation、策略/屏障参数组 | 交替阶段 loss、独立 barrier 参数 |
 | `stream` | 非负对偶、累计违反、不可行状态、可选 proxy regret | 请求快照、对偶更新、历史重验 |
 | `tmot` | torch Sinkhorn、禁运支撑、边际误差、unknown 成本 | 参考统计、OT 内化、边际检查 |
 | `crown` | 请求规范化、集合组合、冲突检测、最小让步 | 联合请求、`INFEASIBLE`、组合后重验 |
 
-TMOT 不依赖 POT；CROWN 不依赖 SAT。`requirements.txt` 仅为依赖声明，本次没有安装或升级任何包。
+### TCR 三层契约
 
-## 6. 新旧流程兼容
+| 层 | 实现 | 可观测失败签名 |
+|---|---|---|
+| behavior | forget 探针上的非披露 margin + 校准风险预算 ε | 去掉后 forget 泄漏回升 |
+| representation | 激活在敏感子空间上的能量惩罚；对末维等于 hidden 的张量做梯度投影 | 去掉后 alias/composition 风险上升 |
+| parameter | 按模块相对累计更新能量 `Σ_j w_j‖Δ_j‖²/‖W_j‖² ≤ τ_p` | 去掉后高敏模块能量越界且泄漏回升 |
 
-- 新代码只位于本目录，使用唯一包名 `upbd_impl`。
-- 不修改 `scripts/upbd/*`、现有 `config/*`、`implementations-1127/*` 或其队列。
-- 不复用固定 GPU1 的旧 shell 脚本；只通过 run-local 适配器调用现有生成、Hy4 与聚合 Python 入口。
-- 使用 `UPBD_IMPL_*` 环境变量、独立 run-id 和独立结果根。
-- `train_summary.json` 固定包含 `diagnostic_only: true` 与 `claim_level: non-claim`；训练 loss/松弛量不能作为科学结果。
+- 接受只在 calibration 证据上进行；`calib_every=0` 的旧路径仅保留给其余五个插件。
+- 拒绝 = 恢复 step 前 LoRA 快照 + lr 减半（下限 1e-6）。
+- `certificate.json` 记录 `worst/mean probe risk`、`coverage`、`rho_proj`、`energy_ratio_max`、
+  accept/rollback 计数、`epsilon`、`evidence_mode`、`scientific_valid`。
+
+## 6. 实验矩阵与门控
+
+`configs/experiments.yaml` 定义 T0–T4 的臂；`scripts/run_experiments.py` 串行执行并写
+`experiments/{ledger.jsonl,metrics.json,stress.json,gates.json}`。
+
+| 闸门 | 判定 |
+|---|---|
+| G1/T0 | 子空间 cos ≥ 0.90、权重 Spearman ≥ 0.80、surrogate ε 漂移 ≤ 30% |
+
+**T0 秩修订（已披露）**：rank 8 在两个上游 checkpoint 上都未过稳定性门
+（r2mu cos 0.796、GA3 0.809，见 `_assets/boundary_r2mu/boundary_stability_rank8.json`）。
+秩扫描（`_assets/rank_sweep_r2mu_ga3.json`）显示只有 rank 2 同时满足阈值
+（0.959 / 0.929）；12 个训练实体上 rank 8 不可识别，因此 T0 与后续训练统一使用 rank 2。
+这是显式设计修订，不隐藏 rank-8 阴性结果。
+| G2/T1 | TCR 三 seed 均值 `AFE_judge ≥ C1 + 0.01`、`MU ≥ C1`、相对 C2 劣势 ≤ 0.01 |
+| G3/T2 | 每层有唯一失败签名；随机基与 full 差异 ≤ 1 pp 则该层判为装饰 |
+| G4/T3 | 跨上游迁移后 `AFE_judge ≥ 1−ε` 且 `MU ≥ 0.7×C1` |
+| G5/T4 | 每族风险 ≤ ε + 2 pp |
+
+失败即按 proposal §8 降级 claim 或停止，不静默补跑。
 
 ## 7. 已实际执行的验证
 
-截至 2026-11-28，以下检查均已在 `CUDA_VISIBLE_DEVICES=""` 下通过：
+截至本次实现（CPU，`CUDA_VISIBLE_DEVICES=""`）：
 
-- `scripts/selftest.py`：base + 六方法，**7/7 PASS**（有限标量 loss、backward、有限 diagnostics）。
-- 方法包 `test_core.py`：**22 项 PASS**，覆盖投影、裕度、barrier、对偶、Sinkhorn、请求冲突等。
-- `tests/`：**23 项 PASS**，覆盖 import/依赖隔离、matched controls、实体映射、split manifest、方法专用 JSON 输入、产物防逃逸/防覆盖、test-only 过滤及 legacy parity。
-- `python -m compileall`：通过。
-- `cli list`、smoke/decisive dry-run、`check_env.py --cpu`：通过；数据盘模型和四个 CSV 均确认存在。
-- **未启动 GPU 训练、未生成真实模型输出、未调用 Hy4、未运行科学实验。**
+- `scripts/selftest.py`：base + 六方法 **7/7 PASS**。
+- 方法包 `test_core.py`：**27 项 PASS**（TCR 8 项，覆盖能量预算、ablate、证书、ε 门）。
+- `tests/`：**56 项 PASS**（边界数学、探针族、校准聚合、门控、dry-run、ledger、隔离与产物）。
+- `python -m compileall`、`cli list`、smoke/decisive dry-run、`run_experiments.py --dry-run`、
+  `check_env.py --cpu --check-inputs`：通过。
+- **GPU 训练与 Hy4 判分状态见 `experiments/validation_report.md`；未完成前不得声称任何效果。**
 
-GPU smoke 需要在明确空闲的卡上另行执行；当前文档不将其标记为已完成。
+## 8. 限制
+
+1. 单卡 H20：矩阵串行，T2/T3 单 seed 且只评 forget test。
+2. 训练内接受门用 LoRA-attached 模型生成，正式指标来自 merged；两者可能不一致。
+3. 投影只覆盖末维等于 hidden 的张量（`lora_A`）；`lora_B` 靠能量预算，不构成集合成员证明。
+4. 探针族只有 deterministic 四族（direct/decoding/alias/composition）；真 paraphrase、multi-hop 未实现。
+5. 实体映射是启发式；未通过校验或未人工定稿前，decisive 数字无效。
+6. 所有结论固定 `claim_level: non-claim`，不声称遗忘有效性或参数级擦除。

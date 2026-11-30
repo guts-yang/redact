@@ -8,6 +8,7 @@ from pathlib import Path
 
 from upbd_impl.contracts import Probe
 from upbd_impl.core.probes import split_probes
+from upbd_impl.core.rows import entity_key_for, normalize_question
 from upbd_impl.runtime.paths import Paths, env
 
 
@@ -49,10 +50,6 @@ def default_csv_paths(paths: Paths) -> dict[str, Path]:
     }
 
 
-def normalize_question(text: str) -> str:
-    return (text or "").replace("<｜User｜>", "").replace("<｜Assistant｜>", "").strip()
-
-
 def load_entity_map() -> dict[str, str]:
     path = env("ENTITY_MAP_JSON")
     if not path:
@@ -70,21 +67,7 @@ def load_entity_map() -> dict[str, str]:
 
 def row_entity_key(row: dict, entity_map: dict[str, str] | None = None,
                    *, allow_question: bool = False) -> str:
-    for key in ("entity_key", "entity", "subject", "author", "name"):
-        value = (row.get(key) or "").strip()
-        if value:
-            return value
-    question = normalize_question(row.get("question") or "")
-    if entity_map is not None:
-        if question not in entity_map:
-            raise KeyError(f"no entity mapping for question: {question[:120]}")
-        return entity_map[question]
-    if allow_question:
-        if not question:
-            raise ValueError("question-level split requires a non-empty question")
-        return "question:" + question
-    raise ValueError(
-        "strict splitting requires an entity column or UPBD_IMPL_ENTITY_MAP_JSON")
+    return entity_key_for(row, entity_map, allow_question=allow_question)
 
 
 def _probe_manifest(probes: tuple[Probe, ...]) -> list[dict]:
@@ -148,9 +131,14 @@ def load_training_data(paths: Paths, holdout: int = 0, *, split_mode: str = "ent
                     "test": [{"probe_id": str(i), "question": normalize_question(rows[i].get("question") or "")} for i in range(holdout)],
                 },
             }
-        else:
+        elif split_mode == "entity" and name == "forget":
+            # Entities are only declared for the forget channel; retain/aux rows
+            # are not in the entity map, so they split by question instead of
+            # failing the whole run.
             partitioned[name] = split_rows(
-                rows, mode=split_mode, seed=seed, entity_map=entity_map)
+                rows, mode="entity", seed=seed, entity_map=entity_map)
+        else:
+            partitioned[name] = split_rows(rows, mode="question", seed=seed)
     return TrainingData(
         **{name: partitioned[name]["train"] for name in CHANNELS},
         calibration={name: partitioned[name]["calibration"] for name in CHANNELS},

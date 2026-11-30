@@ -24,10 +24,14 @@ decisive:
   grad_accum: 1
   holdout: 20
   split_mode: entity  # requires UPBD_IMPL_ENTITY_MAP_JSON
-  dtype: fp32
+  dtype: bf16
+  grad_checkpoint: true
   tf32: false
   max_minutes: 180
 method_overrides:
+  tcr:
+    smoke: {steps: 8, calib_every: 2, calib_probes: 4, calib_max_new_tokens: 96}
+    decisive: {steps: 200, calib_every: 25, calib_probes: 12, calib_max_new_tokens: 256}
   rcbf:
     smoke: {n_forget: 1, n_retain: 1, n_aux: 1}
     decisive: {n_forget: 2, n_retain: 2, n_aux: 2, max_len: 256}

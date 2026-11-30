@@ -18,17 +18,27 @@ def load_prepare_inputs(paths: Paths, *, hidden_dim: int, device):
     stats_path = env("BOUNDARY_STATS_JSON")
     stats = _read_json(stats_path) if stats_path else {}
     basis = stats.get("representation_sensitivity")
+    if basis is None:
+        basis = stats.get("sensitive_basis")
     weights = stats.get("parameter_weights")
+    if isinstance(weights, dict):
+        weights = {str(key): float(value) for key, value in weights.items()}
+    elif weights is not None:
+        weights = torch.tensor(weights, dtype=torch.float32, device=device)
+    epsilon = stats.get("epsilon")
     boundary = BoundaryAsset(
         checkpoint=str(paths.unlearned_model),
         probe_scope=("direct", "paraphrase", "alias", "multi-hop", "decoding"),
         representation_sensitivity=(
             torch.tensor(basis, dtype=torch.float32, device=device)
             if basis is not None else None),
-        parameter_weights=(
-            torch.tensor(weights, dtype=torch.float32, device=device)
-            if weights is not None else None),
-        metadata={"stats_path": stats_path or "synthetic-default"},
+        parameter_weights=weights,
+        metadata={
+            "stats_path": stats_path or "synthetic-default",
+            "epsilon": float(epsilon) if epsilon is not None else None,
+            "surrogate_epsilon": stats.get("surrogate_epsilon"),
+            "split_mode": stats.get("split_mode"),
+        },
     )
     extras = {
         "hidden_dim": hidden_dim,

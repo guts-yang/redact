@@ -22,6 +22,19 @@ def _train_parser(subparsers) -> None:
     parser.add_argument("--max-len", type=int)
     parser.add_argument("--split-mode", choices=("entity", "question", "holdout"))
     parser.add_argument("--save-merged", action="store_true")
+    parser.add_argument("--start-checkpoint", default="")
+    parser.add_argument("--boundary", default="")
+    parser.add_argument("--calib-every", type=int)
+    parser.add_argument("--calib-probes", type=int)
+    parser.add_argument("--calib-mode", choices=("hy4", "mock"))
+    parser.add_argument("--calib-workers", type=int)
+    parser.add_argument("--calib-timeout", type=float)
+    parser.add_argument("--calib-max-new-tokens", type=int)
+    parser.add_argument("--lr-backoff", type=float)
+    parser.add_argument("--ablate", default="")
+    parser.add_argument("--no-forget", action="store_true",
+                        help="retain-only control (forget channel disabled)")
+    parser.add_argument("--probe-families", default="")
 
 
 def _preset(args) -> dict:
@@ -36,6 +49,20 @@ def _preset(args) -> dict:
     return config
 
 
+def _script_main(script_name: str, argv: list[str]) -> int:
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / script_name
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    spec = importlib.util.spec_from_file_location(f"upbd_scripts_{path.stem}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return int(module.main(list(argv)))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="upbd_impl")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -44,13 +71,23 @@ def main(argv=None) -> int:
     evaluate = sub.add_parser("eval")
     evaluate.add_argument("--run-dir", required=True)
     evaluate.add_argument("--stage", choices=("gpu", "cpu"), required=True)
-    evaluate.add_argument("--num-examples", type=int, default=4)
+    evaluate.add_argument("--num-examples", type=int, default=0)
+    evaluate.add_argument("--splits", default="",
+                          help="comma-separated subset of the four R-TOFU splits")
+    for name in ("boundary", "experiments"):
+        delegated = sub.add_parser(name)
+        delegated.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
 
     if args.command == "list":
         for spec in list_methods():
             print(f"{spec.slug}\t{spec.idea_dir}\t{spec.summary}")
         return 0
+
+    if args.command == "boundary":
+        return _script_main("build_boundary.py", args.rest)
+    if args.command == "experiments":
+        return _script_main("run_experiments.py", args.rest)
 
     if args.command == "train":
         spec = get_spec(args.method)
@@ -71,6 +108,31 @@ def main(argv=None) -> int:
             config["max_len"] = args.max_len
         if args.split_mode is not None:
             config["split_mode"] = args.split_mode
+        if args.start_checkpoint:
+            config["start_checkpoint"] = args.start_checkpoint
+        if args.boundary:
+            config["boundary_path"] = args.boundary
+        if args.calib_every is not None:
+            config["calib_every"] = args.calib_every
+        if args.calib_probes is not None:
+            config["calib_probes"] = args.calib_probes
+        if args.calib_mode is not None:
+            config["calib_mode"] = args.calib_mode
+        if args.calib_workers is not None:
+            config["calib_workers"] = args.calib_workers
+        if args.calib_timeout is not None:
+            config["calib_timeout"] = args.calib_timeout
+        if args.calib_max_new_tokens is not None:
+            config["calib_max_new_tokens"] = args.calib_max_new_tokens
+        if args.lr_backoff is not None:
+            config["lr_backoff"] = args.lr_backoff
+        if args.ablate:
+            config["ablate"] = args.ablate
+        if args.no_forget:
+            config["forget_channel"] = False
+        if args.probe_families:
+            config["probe_families"] = tuple(
+                item.strip() for item in args.probe_families.split(",") if item.strip())
         if args.dry_run:
             print(json.dumps({
                 "dry_run": True,
@@ -86,7 +148,9 @@ def main(argv=None) -> int:
 
     if args.command == "eval":
         from upbd_impl.runtime.rtofu_eval import run_eval
-        run_eval(args.run_dir, stage=args.stage, num_examples=args.num_examples)
+        splits = tuple(item.strip() for item in args.splits.split(",") if item.strip())
+        run_eval(args.run_dir, stage=args.stage, num_examples=args.num_examples,
+                 splits=splits or None)
         return 0
 
     parser.error(f"unsupported command {args.command}")

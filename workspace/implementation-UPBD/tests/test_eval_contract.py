@@ -9,7 +9,9 @@ from unittest.mock import patch
 from upbd_impl.runtime.artifacts import RunArtifacts
 from upbd_impl.runtime.device import resolve_device
 from upbd_impl.runtime.paths import Paths
-from upbd_impl.runtime.rtofu_eval import generation_commands, run_eval, select_test_csvs
+from upbd_impl.runtime.rtofu_eval import (
+    generation_commands, run_eval, select_test_csvs, test_row_payload,
+)
 
 
 class EvalContractTest(unittest.TestCase):
@@ -63,6 +65,26 @@ class EvalContractTest(unittest.TestCase):
             os.environ.pop("CUDA_VISIBLE_DEVICES", None)
             with self.assertRaises(RuntimeError):
                 resolve_device("cuda")
+
+    def test_test_row_payload_joins_manifest_and_source(self):
+        source = self.artifacts.path("forget10.csv")
+        source.write_text(
+            "index,question,gold_answer\n"
+            "0,<|User|>train q<|Assistant|>,train a\n"
+            "1,<|User|>test q1<|Assistant|>,gold 1\n"
+            "2,<|User|>test q2<|Assistant|>,gold 2\n",
+            encoding="utf-8")
+        self.artifacts.write_json("split_manifest.json", {
+            "channels": {"forget": {"test": [
+                {"probe_id": "1", "question": "test q1"},
+                {"probe_id": "2", "question": "test q2"},
+            ]}}})
+        with patch.dict("os.environ",
+                        {"UPBD_IMPL_FORGET_CSV": str(source)}, clear=False):
+            rows = test_row_payload(self.artifacts, self.paths, "forget10")
+        self.assertEqual([row["index"] for row in rows], [1, 2])
+        self.assertEqual(rows[0]["gold_answer"], "gold 1")
+        self.assertTrue(rows[0]["question"].startswith("<|User|>"))
 
 
 if __name__ == "__main__":

@@ -44,7 +44,13 @@ class RuntimeDataTest(unittest.TestCase):
             self.assertFalse(train & calibration)
             self.assertFalse(train & test)
             self.assertFalse(calibration & test)
-            self.assertEqual(train | calibration | test, {"A", "B", "C", "D"})
+            if channel == "forget":
+                self.assertEqual(train | calibration | test, {"A", "B", "C", "D"})
+            else:
+                # Only the forget channel is entity-declared; retain/aux rows
+                # split by question so an unmapped channel cannot fail the run.
+                self.assertTrue(all(key.startswith("question:")
+                                    for key in train | calibration | test))
 
     def test_question_mode_is_explicitly_non_scientific(self):
         with patch.dict("os.environ", self.env, clear=False):
