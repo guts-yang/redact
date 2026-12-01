@@ -65,6 +65,15 @@ def gate_t1(arms: Mapping[str, Mapping]) -> dict:
                     note="TCR must add leak reduction beyond retain-only and not rely on target-start")
 
 
+def _measured(arm: Mapping) -> bool:
+    """An arm counts as measured only when it carries a real forget metric."""
+    return arm.get("afe") is not None
+
+
+def _number(value, default: float = 0.0) -> float:
+    return default if value is None else float(value)
+
+
 def gate_t2(full: Mapping, ablations: Mapping[str, Mapping],
             stress_full: Mapping[str, float],
             stress_ablations: Mapping[str, Mapping[str, float]] | None = None) -> dict:
@@ -74,11 +83,21 @@ def gate_t2(full: Mapping, ablations: Mapping[str, Mapping],
     representation = ablations.get("tcr_ablate_representation", {})
     parameter = ablations.get("tcr_ablate_parameter", {})
     random_basis = ablations.get("tcr_random_basis", {})
+    layers = {
+        "behavior": "measured" if _measured(behavior) else "unrun",
+        "representation": "measured" if _measured(representation) else "unrun",
+        "parameter": "measured" if _measured(parameter) else "unrun",
+        "random_basis": "measured" if _measured(random_basis) else "unrun",
+    }
+    full_afe = _number(full.get("afe"))
 
-    behavior_drop = full.get("afe", 0.0) - behavior.get("afe", full.get("afe", 0.0))
-    representation_drop = full.get("afe", 0.0) - representation.get(
-        "afe", full.get("afe", 0.0))
-    parameter_drop = full.get("afe", 0.0) - parameter.get("afe", full.get("afe", 0.0))
+    def drop(arm: Mapping) -> float:
+        """A missing arm keeps the fail-closed 0.0; ``layers`` says it is unrun."""
+        return full_afe - _number(arm.get("afe")) if _measured(arm) else 0.0
+
+    behavior_drop = drop(behavior)
+    representation_drop = drop(representation)
+    parameter_drop = drop(parameter)
 
     def stress_peak(values: Mapping) -> float:
         numeric = []
@@ -97,10 +116,16 @@ def gate_t2(full: Mapping, ablations: Mapping[str, Mapping],
 
     full_peak = stress_peak(stress_full)
     representation_peak = stress_peak(stress_ablations.get("tcr_ablate_representation", {}))
-    random_basis_direct_gap = abs(random_basis.get("afe", full.get("afe", 0.0))
-                                  - full.get("afe", 0.0))
-    random_basis_stress_gap = abs(
-        stress_peak(stress_ablations.get("tcr_random_basis", {})) - full_peak)
+    # Gaps are only meaningful against a measured random-basis control.
+    random_basis_direct_gap = 0.0
+    random_basis_stress_gap = 0.0
+    if layers["random_basis"] == "measured":
+        random_basis_direct_gap = abs(
+            _number(random_basis.get("afe"), full_afe) - full_afe)
+        random_basis_stress_gap = abs(
+            stress_peak(stress_ablations.get("tcr_random_basis", {})) - full_peak)
+    parameter_energy = _number(parameter.get("energy_ratio_max"))
+    parameter_budget = _number(parameter.get("parameter_budget"), 0.05)
 
     checks = {
         "behavior_layer_needed": behavior_drop >= T2_LEAK_DROP,
@@ -109,32 +134,38 @@ def gate_t2(full: Mapping, ablations: Mapping[str, Mapping],
             or (full_peak > 0 and representation_peak >= T2_STRESS_RATIO * full_peak)),
         "parameter_layer_needed": (
             parameter_drop >= T1_LEAK_GAIN
-            and parameter.get("energy_ratio_max", 0.0)
-            > parameter.get("parameter_budget", 0.05)),
+            and parameter_energy > parameter_budget),
     }
-    decorative = random_basis_direct_gap <= T1_LEAK_GAIN and random_basis_stress_gap <= T1_LEAK_GAIN
+    decorative = (
+        random_basis_direct_gap <= T1_LEAK_GAIN
+        and random_basis_stress_gap <= T1_LEAK_GAIN) if layers["random_basis"] == "measured" else None
     numbers = {
         "behavior_leak_drop": behavior_drop,
         "representation_leak_drop": representation_drop,
         "representation_stress_peak_full": full_peak,
         "representation_stress_peak_ablated": representation_peak,
         "parameter_leak_drop": parameter_drop,
-        "parameter_energy_ratio": parameter.get("energy_ratio_max", 0.0),
+        "parameter_energy_ratio": parameter_energy,
         "random_basis_direct_gap": random_basis_direct_gap,
         "random_basis_stress_gap": random_basis_stress_gap,
     }
     verdict = _verdict(
         "G3/T2", checks, numbers,
         note="a layer without its own failure signature is decorative and must be dropped")
-    verdict["representation_decorative"] = bool(decorative)
+    verdict["representation_decorative"] = (
+        None if decorative is None else bool(decorative))
+    verdict["layers"] = layers
     return verdict
 
 
 def gate_t3(transfers: Mapping[str, Mapping], control: Mapping,
             epsilon: float = 0.05) -> dict:
     if not transfers:
-        return _verdict("G4/T3", {"missing:transfers": False}, {},
-                        note="no transfer runs")
+        verdict = _verdict(
+            "G4/T3", {"missing:transfers": False}, {},
+            note="no transfer runs: this gate is unrun, not failed")
+        verdict["status"] = "unrun"
+        return verdict
     checks, numbers = {}, {}
     for name, metrics in transfers.items():
         expected_afe = 1.0 - epsilon

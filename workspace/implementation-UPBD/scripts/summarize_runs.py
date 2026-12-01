@@ -121,8 +121,13 @@ def main(argv: list[str] | None = None) -> int:
 
     report = ["# TCR validation report", "",
               "All numbers are diagnostic. `claim_level: non-claim`.", ""]
+    def _headline(verdict: dict) -> str:
+        if verdict.get("status") == "unrun":
+            return "UNRUN"
+        return "PASS" if verdict.get("passed") else "FAIL"
+
     for name, verdict in (gates.get("gates") or {}).items():
-        report.append(f"## {name} — {'PASS' if verdict.get('passed') else 'FAIL'}")
+        report.append(f"## {name} — {_headline(verdict)}")
         if verdict.get("note"):
             report.append(f"_{verdict['note']}_")
         report.append("")
@@ -136,8 +141,15 @@ def main(argv: list[str] | None = None) -> int:
                 report.append("```json")
                 report.append(json.dumps(verdict["numbers"], ensure_ascii=False, indent=2))
                 report.append("```")
-            for check, value in (verdict.get("checks") or {}).items():
-                report.append(f"- {check}: {'PASS' if value else 'FAIL'}")
+            if verdict.get("status") != "unrun":
+                for check, value in (verdict.get("checks") or {}).items():
+                    report.append(f"- {check}: {'PASS' if value else 'FAIL'}")
+            layers = verdict.get("layers")
+            if layers:
+                report.append("")
+                report.append("Per-layer measurement status (unrun != failed):")
+                for layer, state in layers.items():
+                    report.append(f"- {layer}: {state}")
         report.append("")
     skipped = gates.get("skipped") or []
     if skipped:
@@ -145,8 +157,11 @@ def main(argv: list[str] | None = None) -> int:
         report.extend(f"- {reason}" for reason in skipped)
         report.append("")
 
-    passed = all(verdict.get("passed") for verdict in
-                 (gates.get("gates") or {}).values()) if gates.get("gates") else False
+    all_verdicts = gates.get("gates") or {}
+    passed = bool(all_verdicts) and all(
+        verdict.get("passed") for verdict in all_verdicts.values())
+    unrun = sorted(name for name, verdict in all_verdicts.items()
+                   if verdict.get("status") == "unrun")
     report.append("## Claim status")
     if passed:
         report.append("Gates pass. Supported claim: the tri-layer contract is a testable "
@@ -156,6 +171,10 @@ def main(argv: list[str] | None = None) -> int:
         report.append("At least one gate failed or is incomplete. Claim narrowed to the "
                       "specific in-scope behaviour repair that the recorded numbers support; "
                       "no framework-level claim.")
+        if unrun:
+            report.append("")
+            report.append("Unrun (no data recorded, not a negative result): "
+                          + ", ".join(unrun) + ".")
     (directory / "validation_report.md").write_text(
         "\n".join(report) + "\n", encoding="utf-8")
     print(f"wrote {csv_path}, comparison.md, validation_report.md")

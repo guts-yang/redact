@@ -248,8 +248,12 @@ def evaluate_t2_metrics(cfg: dict, metrics: dict, stress: dict) -> dict:
 
 
 def evaluate_t3_metrics(cfg: dict, metrics: dict) -> dict:
-    transfers = {arm["id"]: metrics.get(f"{arm['id']}_s1001", {})
-                 for arm in cfg["t3"]["arms"]}
+    transfers = {}
+    for arm in cfg["t3"]["arms"]:
+        run_id = f"{arm['id']}_s1001"
+        if run_id not in metrics:
+            continue  # unrun arm: never scored as a 0.0 failure
+        transfers[arm["id"]] = metrics[run_id]
     control = metrics.get("tcr_c1_retain_only_s1001", {})
     return gates.gate_t3(transfers, control, epsilon=cfg["gates"]["epsilon"])
 

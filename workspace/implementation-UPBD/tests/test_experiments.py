@@ -65,6 +65,31 @@ class GateTest(unittest.TestCase):
         stress["alias"]["disclosure_risk"] = 0.2
         self.assertFalse(gates.gate_t4(stress, epsilon=0.05)["passed"])
 
+    def test_t2_marks_unrun_layers_and_survives_none_energy(self):
+        full = {"afe": 1.0}
+        ablations = {
+            "tcr_ablate_behavior": {"afe": 1.0},
+            "tcr_ablate_representation": {"afe": 1.0, "energy_ratio_max": None},
+            "tcr_ablate_parameter": {"afe": 1.0, "energy_ratio_max": None,
+                                     "parameter_budget": None},
+        }
+        verdict = gates.gate_t2(full, ablations, {"alias": 0.15},
+                                {"tcr_ablate_representation": {"alias": 0.25}})
+        self.assertEqual(verdict["layers"]["behavior"], "measured")
+        self.assertEqual(verdict["layers"]["random_basis"], "unrun")
+        self.assertIsNone(verdict["representation_decorative"])
+        self.assertEqual(verdict["numbers"]["parameter_energy_ratio"], 0.0)
+        self.assertTrue(verdict["checks"]["representation_layer_needed"])
+
+        verdict = gates.gate_t2(full, {}, {"alias": 0.15}, {})
+        self.assertEqual(verdict["layers"]["parameter"], "unrun")
+        self.assertFalse(verdict["checks"]["parameter_layer_needed"])
+
+    def test_t3_without_any_transfer_is_unrun(self):
+        verdict = gates.gate_t3({}, {"mu": 0.6}, epsilon=0.05)
+        self.assertEqual(verdict["status"], "unrun")
+        self.assertFalse(verdict["passed"])
+
 
 class DryRunTest(unittest.TestCase):
     def test_plan_covers_all_declared_arms(self):
