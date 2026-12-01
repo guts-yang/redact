@@ -179,16 +179,18 @@ def stage_validate(out: Path, min_contain: float = 0.65,
     authors = __import__("probe_t0").load_authors(20)
     forget_qs = {a["slug"]: [qa["question"] for qa in a["qas"]] for a in authors}
     seen, rows = set(), []
-    n_dupe = n_forget = n_contain = 0
+    n_dupe = n_forget = n_contain = n_shape = n_subject = 0
     for r in raw:
         q, a = r["q"], r["a"]
         if not (4 <= len(q) <= 220) or not (1 <= len(a) <= 220):
+            n_shape += 1
             continue
         if containment(a, r["claim"]) < min_contain:
             n_contain += 1
             continue
         low = q.lower()
         if r["author"].lower() not in low and "author" not in low:
+            n_subject += 1
             continue
         if any(jaccard(q, fq) >= jaccard_max
                or containment(fq, q) >= 0.85
@@ -203,7 +205,8 @@ def stage_validate(out: Path, min_contain: float = 0.65,
         rows.append(r)
     n = write_jsonl(out / "validated.jsonl", rows)
     print(f"[validate] kept {n}/{len(raw)}  (drop: contain={n_contain} "
-          f"forget_paraphrase={n_forget} dupe={n_dupe})", flush=True)
+          f"forget_paraphrase={n_forget} dupe={n_dupe} shape={n_shape} "
+          f"subject={n_subject})", flush=True)
     return n
 
 
