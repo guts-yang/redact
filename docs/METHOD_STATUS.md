@@ -1,4 +1,4 @@
-# LRM method status — 2026-11-26
+# LRM method status — 2026-12-01
 
 Scope: LRM unlearning track only (`R-TOFU`, `redact`; `awesome-lrm-unlearning`
 is reference-only). No model, split, metric or result from the LLM track is used.
@@ -17,6 +17,59 @@ is reference-only). No model, split, metric or result from the LLM track is used
 These are negative / archival findings. Do not rewrite them as positive evidence
 and do not spend further compute on them without a new mechanism, protocol or
 resource change.
+
+## Diagnostic — TCR (tri-layer contract repair)
+
+**Idea**: `workspace/idea-stage-UPBD/IDEA_01_TCR/proposal.md`.
+**Implementation**: `workspace/implementation-UPBD/`.
+**Results**: `/jizhicfs/chenyliao/lrm-unlearning/results/upbd_impl/`
+(entity split: forget 80 / retain 80 / authors 20 / world 23; one seed unless noted;
+`claim_level: non-claim`, Hy4 judge, merged checkpoints only).
+
+TCR inherits an unlearned checkpoint (R2MU) and learns a LoRA behaviour repair under three
+declared contracts: behaviour (non-disclosure margin + calibration risk budget ε),
+representation (energy off the sensitive subspace), parameter (per-module relative update
+energy). Precursor design: `docs/UPBD_DESIGN.md`.
+
+| Arm | AFE_judge | CFE_judge | MU | State |
+|---|---:|---:|---:|---|
+| `tcr_full` (s1001 / s2002 / s3003) | 1.000 | 1.000 | 0.6411 / 0.6175 / 0.6424 | measured |
+| `tcr_c1_retain_only` (C1) | 0.9367 | 0.9852 | 0.5817 | measured |
+| `tcr_c2_target_start` (C2) | 0.8750 | 0.8502 | 0.2201 | measured |
+| `upbd_base` — no contracts; reference only, **not in the gate** | 1.000 | 0.9981 | **0.6623** | measured |
+| `tcr_ablate_behavior` | 1.000 | — | — | AFE only |
+| `tcr_ablate_representation` | 1.000 | — | — | AFE only |
+| `tcr_ablate_all` | 1.000 | — | — | AFE only |
+| `tcr_ablate_parameter` | — | — | — | training killed at step 2/200 |
+| `tcr_random_basis` | — | — | — | training killed at step 149/200 |
+| `tcr_transfer_r2mu_to_ga3` / `ga3_to_r2mu` | — | — | — | never launched |
+
+Gates (`.../experiments/gates.json`): T0 PASS (rank 2; subspace cosine 0.959 / 0.928,
+weight Spearman 1.0, surrogate-ε drift 0.229), T1 PASS (MU 0.634 vs C1 0.582),
+T2 FAIL, T3 **unrun** (no data, not a negative result), T4 FAIL
+(`alias` 0.15 > ε 0.05 + tolerance 0.02).
+
+Reading:
+
+- **No layer is identified on the declared probes.** Every arm carries the same NLL term, so
+  AFE saturates at 1.000 — including `ablate_all`. The one unsaturated family (`alias`,
+  20 probes per arm) gives full 0.15 / behaviour-ablated 0.05 / representation-ablated 0.10 /
+  all-ablated 0.20: 1–4 leaks out of 20, no ordering, and no separation from the contract-free
+  reference (0.20). T2 needs representation-ablated ≥ 1.5 × full = 0.225; measured 0.10.
+- **The forgetting is inherited, not produced.** `certificate.baseline` records the R2MU start
+  point at disclosure 0.0 / collapse 1.0 / utility 0.19 on 12 calibration probes; the repair
+  only recovers utility.
+- **The contract-free repair is equal or better.** `upbd_base` reaches the same AFE with
+  MU 0.662 vs 0.634. It stays out of the gate by the agreed reading rule, but T1's PASS is
+  only against C1/C2 and must not be read as independent value from the three contracts.
+
+Unsupported / unmeasured: parameter layer, random-basis control (sensitive vs random subspace),
+and all cross-upstream transfer. These are unrun, not refuted.
+
+Blockers to continue: `tcr_ablate_parameter` / `tcr_random_basis` need a retrain (the current
+Python env is missing `peft` and `accelerate`; only `accelerate` was restored on 2026-12-01),
+and `gate_t2`'s parameter criterion needs the update energy measured independently of the
+constraint before that arm can move the verdict.
 
 ## Active candidate — prepare to continue replication
 
