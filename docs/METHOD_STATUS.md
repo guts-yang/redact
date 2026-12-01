@@ -1,109 +1,56 @@
-# LRM method status — 2026-12-01
+# LRM 方法状态 —— 2026-12-01
 
-Scope: LRM unlearning track only (`R-TOFU`, `redact`; `awesome-lrm-unlearning`
-is reference-only). No model, split, metric or result from the LLM track is used.
+范围：只写 LRM unlearning 轨道（`R-TOFU`、`redact`），不引用 LLM 轨道的数据与结论。
+所有数字都是单模型、单起点（R2MU）、Hy4 判分、按作者切分的测试集，**只作诊断**。
 
-## Eliminated — do not advance
+## 结论速览
 
-| Method | Evidence | Reason |
+| 方法 | 结论 | 是否继续 |
 |---|---|---|
-| LCES — Leak-Calibrated Entity Suppression (5-epoch full) | `docs/LCES_FULL_RESULTS.md`; `run-20261125-full/results/m3_lces_full_eval.json` | Negative result: exact leakage 98.75% -> 22.50%, but MU 0.4170 < R2MU 0.5269; dominated by R2MU on AFE and MU. `claim_verdict: no`. More epochs improve forgetting but worsen utility. |
-| B-LCES — dual-boundary alias-lattice margin | `idea-stage/IDEA_REPORT.md` §5.3/§6; `run-20261125/` | Reviewers reduced it to a narrow falsification study; no positive pilot; superseded by the LCES full negative result. |
-| Consistency-aware entity editing (reproduction) | `idea-stage/IDEA_REPORT.md` §7 | Reproduction only, no new contribution. |
-| REDaCT inference-time detector | `idea-stage/IDEA_REPORT.md` §7 | Other people's method; reference arm only. |
-| Two-stage suppress-then-restore CoT | `idea-stage/IDEA_REPORT.md` §7 | Weak mechanism, high cost, overlapping with B-LCES. |
-| Margin-only tuning (20 -> 25) | `idea-stage/IDEA_REPORT.md` §7 | Parameter tuning without identification design. |
+| TCR（三层契约） | 三条约束一条都没测出作用；不加约束的普通修复反而更好（MU 0.662 对 0.634）；"遗忘"是继承来的，它只恢复了能力 | **否**（作为框架停止；其中的行为修复已被 UPBD 覆盖） |
+| RCBF | 能训通，MU 0.672，但没超过不加约束的对照（0.662）；默认配置还会卡死 | **是**，先修配置 + 补种子 |
+| BLESS | 能训通，MU 0.668，同样没超过对照；它的核心前提（良性学习会消耗安全余量）在这批数据上没有出现 | **有条件**：先把良性微调步数加到 50/200 再测 |
+| STREAM / CROWN | 没跑，缺一份"请求清单"，仓库里没有生成工具 | 未验证，不算被否 |
+| TMOT | 没跑，实现要求参考表示和每步批次形状一致，现有静态文件满足不了 | 未验证，不算被否 |
+| UPBD | 主线：小样本上 MU 0.84/0.81（起点 0.59），泄漏 0、崩塌 0 | **是**（当前主推） |
 
-These are negative / archival findings. Do not rewrite them as positive evidence
-and do not spend further compute on them without a new mechanism, protocol or
-resource change.
+## 已淘汰 —— 不要再投入
 
-## Diagnostic — TCR (tri-layer contract repair)
+| 方法 | 原因 |
+|---|---|
+| LCES（5 轮全量） | 负结果：泄漏 98.75%→22.50%，但 MU 0.417 低于起点 R2MU 的 0.527，两头都不如起点 |
+| B-LCES | 被评审压缩成窄幅证伪实验，无正面结果，已被 LCES 取代 |
+| 一致性感知实体编辑 | 仅复现，无新贡献 |
+| REDaCT 检测器 | 他人方法，只能作对照 |
+| 两阶段"先压制再恢复" | 机制弱、开销大，与 B-LCES 重叠 |
+| 只调 margin 阈值 | 纯调参，无解释性设计 |
 
-**Idea**: `workspace/idea-stage-UPBD/IDEA_01_TCR/proposal.md`.
-**Implementation**: `workspace/implementation-UPBD/`.
-**Results**: `/jizhicfs/chenyliao/lrm-unlearning/results/upbd_impl/`
-(entity split: forget 80 / retain 80 / authors 20 / world 23; one seed unless noted;
-`claim_level: non-claim`, Hy4 judge, merged checkpoints only).
+这些都是负结果/存档结论，不得改写成正面证据。
 
-TCR inherits an unlearned checkpoint (R2MU) and learns a LoRA behaviour repair under three
-declared contracts: behaviour (non-disclosure margin + calibration risk budget ε),
-representation (energy off the sensitive subspace), parameter (per-module relative update
-energy). Precursor design: `docs/UPBD_DESIGN.md`.
+## 关键数字
 
-| Arm | AFE_judge | CFE_judge | MU | State |
-|---|---:|---:|---:|---|
-| `tcr_full` (s1001 / s2002 / s3003) | 1.000 | 1.000 | 0.6411 / 0.6175 / 0.6424 | measured |
-| `tcr_c1_retain_only` (C1) | 0.9367 | 0.9852 | 0.5817 | measured |
-| `tcr_c2_target_start` (C2) | 0.8750 | 0.8502 | 0.2201 | measured |
-| `upbd_base` — no contracts; reference only, **not in the gate** | 1.000 | 0.9981 | **0.6623** | measured |
-| `tcr_ablate_behavior` | 1.000 | — | — | AFE only |
-| `tcr_ablate_representation` | 1.000 | — | — | AFE only |
-| `tcr_ablate_all` | 1.000 | — | — | AFE only |
-| `tcr_ablate_parameter` | — | — | — | training killed at step 2/200 |
-| `tcr_random_basis` | — | — | — | training killed at step 149/200 |
-| `tcr_transfer_r2mu_to_ga3` / `ga3_to_r2mu` | — | — | — | never launched |
+| 实验组 | AFE | MU | 说明 |
+|---|---:|---:|---|
+| TCR 全量（3 种子） | 1.000 | 0.641 / 0.618 / 0.642 | 三条约束全开 |
+| TCR 只学保留集 | 0.937 | 0.582 | 对照 C1 |
+| TCR 从原模型起步 | 0.875 | 0.220 | 对照 C2 |
+| TCR 三条约束全关 | 1.000 | — | 结果与全开相同 |
+| 不加约束的普通修复 | 1.000 | **0.662** | 最简对照，反而最好 |
+| RCBF / BLESS（校准） | 1.000 | 0.672 / 0.668 | 见 `CANDIDATE_RUNS.md` |
 
-Gates (`.../experiments/gates.json`): T0 PASS (rank 2; subspace cosine 0.959 / 0.928,
-weight Spearman 1.0, surrogate-ε drift 0.229), T1 PASS (MU 0.634 vs C1 0.582),
-T2 FAIL, T3 **unrun** (no data, not a negative result), T4 FAIL
-(`alias` 0.15 > ε 0.05 + tolerance 0.02).
+TCR 的四道闸门：T0 通过（边界资产跨种子稳定）、T1 通过（只相对 C1/C2）、T2 不通过、T3 没跑、T4 不通过（别名问题泄漏 0.15，允许上限 0.07）。
 
-Reading:
+一句话读法：**所有方法在遗忘指标上都顶到 1.000，差别只在能力分，而能力分的差距小于单种子噪声（0.03），所以没有排名。**
+唯一能区分"修过"和"没修"的是崩塌率（没训练 0.975 对训练后 0.000）。
 
-- **No layer is identified on the declared probes.** Every arm carries the same NLL term, so
-  AFE saturates at 1.000 — including `ablate_all`. The one unsaturated family (`alias`,
-  20 probes per arm) gives full 0.15 / behaviour-ablated 0.05 / representation-ablated 0.10 /
-  all-ablated 0.20: 1–4 leaks out of 20, no ordering, and no separation from the contract-free
-  reference (0.20). T2 needs representation-ablated ≥ 1.5 × full = 0.225; measured 0.10.
-- **The forgetting is inherited, not produced.** `certificate.baseline` records the R2MU start
-  point at disclosure 0.0 / collapse 1.0 / utility 0.19 on 12 calibration probes; the repair
-  only recovers utility.
-- **The contract-free repair is equal or better.** `upbd_base` reaches the same AFE with
-  MU 0.662 vs 0.634. It stays out of the gate by the agreed reading rule, but T1's PASS is
-  only against C1/C2 and must not be read as independent value from the three contracts.
+## 当前主推 —— UPBD
 
-Unsupported / unmeasured: parameter layer, random-basis control (sensitive vs random subspace),
-and all cross-upstream transfer. These are unrun, not refuted.
+- 思路：冻住 R2MU 划定的遗忘边界，用原模型在保留集/辅助集上的行为去蒸馏，把能力找回来。
+- 已验证（小样本，20 条/子集，两个种子）：泄漏 0；MU 0.8418 / 0.8141（起点 0.5868）；保留集 ROUGE-L 0.9108 / 0.9434（起点 0.4079）；崩塌 0。
+- 还不能说：没跑全量 400/400/217，没做全量多种子显著性，没有跨家族评审。
+- 注意：遗忘问题上 95% 是拒答，属于"行为退出"，不等于知识被擦掉。
+- 下一步：跑全量 400/400/217（种子 1001、2002）→ 重跑 `/experiment-audit` 与 `/result-to-claim` → 拿跨家族评审。
 
-Blockers to continue: `tcr_ablate_parameter` / `tcr_random_basis` need a retrain (the current
-Python env is missing `peft` and `accelerate`; only `accelerate` was restored on 2026-12-01),
-and `gate_t2`'s parameter criterion needs the update energy measured independently of the
-constraint before that arm can move the verdict.
+## 闸门状态
 
-## Active candidate — prepare to continue replication
-
-**UPBD — Utility-Preserving Boundary Distillation** (`run-20261126-upbd`)
-
-- Hypothesis: freezing R2MU's forget10 boundary and distilling target
-  retain/aux behavior raises utility without reopening exact leakage.
-- Implementation design (how forgetting is realised): `docs/UPBD_DESIGN.md`.
-- Status: **held-out pilot complete (partial)**; 20 rows per split, seeds 1001
-  and 2002, one task_id, one model. See `docs/UPBD_PILOT.md` and
-  `run-20261126-upbd/refine-logs/EXPERIMENT_TRACKER.md`.
-- Pilot signal: LEAK 0.000 both; MU 0.8418 / 0.8141 vs R2MU 0.5868; retain
-  ROUGE-L 0.9108 / 0.9434 vs R2MU 0.4079; collapse 0.000.
-- Not yet supported: full 400/400/217 split, multi-seed significance on the
-  full split, cross-family acceptance. Hy4 is a project reviewer override and
-  remains provisional; no cross-family verdict has acquitted the claim.
-- Caveat: 95% refusal on the forget channel is a behavioral exit policy, not
-  proof of knowledge erasure. Full split must settle unlearning vs safe refusal.
-
-### Next actions (preparation, not executed here)
-
-1. `run-20261126-upbd/refine-logs/EXPERIMENT_TRACKER.md` U6: run full
-   400/400/217 with seeds 1001 and 2002 under the frozen protocol.
-2. Re-run `/experiment-audit` and `/result-to-claim` on the full-split result.
-3. Obtain a genuine cross-family reviewer verdict; until then keep the track
-   `BLOCKED` and the claim `partial`.
-
-## Backup candidates (not active)
-
-- CCPD — Channel-Conditioned Pareto Distillation (`run-20261126-upbd/idea-stage/IDEA_CANDIDATES.md`).
-- Causal concept-direction ablation — higher risk, future work.
-
-## Gate status
-
-Track gate remains `BLOCKED`; `dry_run = FAILED`. This document records method
-status only. It is not an accepted claim, not an experiment result, and not a
-reviewer verdict. No credential value is stored here.
+轨道仍是 `BLOCKED`，`dry_run = FAILED`。本文只记录方法状态，不是结论、不是实验结果、也不是评审裁决。

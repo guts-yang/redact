@@ -24,6 +24,8 @@ implementation-UPBD/
     build_boundary.py              # checkpoint 对 -> 三层边界资产 + T0 稳定性
     eval_probes.py                 # 四族压力探针生成 + Hy4 判分
     run_experiments.py             # T0–T4 串行 runner（闸门 / ledger / resume）
+    run_candidates.py              # 候选方法串行 GPU 验证（smoke→训练→评测，截止守卫）
+    build_operator_drops.py        # BLESS 良性算子裕度实测 -> 合并边界资产
     summarize_runs.py              # comparison + validation_report
     selftest.py                    # base + 六方法合成张量自检
     check_env.py                   # 只读环境/输入预检
@@ -171,11 +173,14 @@ MU 只在三份 MU CSV 都存在时计算。
 截至本次实现（CPU，`CUDA_VISIBLE_DEVICES=""`）：
 
 - `scripts/selftest.py`：base + 六方法 **7/7 PASS**。
-- 方法包 `test_core.py`：**27 项 PASS**（TCR 8 项，覆盖能量预算、ablate、证书、ε 门）。
-- `tests/`：**56 项 PASS**（边界数学、探针族、校准聚合、门控、dry-run、ledger、隔离与产物）。
+- 方法包 `test_core.py`：**29 项 PASS**（TCR 能量预算/ablate/证书/ε 门，RCBF 精度对齐等）。
+- `tests/`：**61 项 PASS**（边界数学、探针族、校准聚合、门控、dry-run、ledger、隔离与产物）。
 - `python -m compileall`、`cli list`、smoke/decisive dry-run、`run_experiments.py --dry-run`、
   `check_env.py --cpu --check-inputs`：通过。
-- **GPU 训练与 Hy4 判分状态见 `experiments/validation_report.md`；未完成前不得声称任何效果。**
+- **GPU 训练与 Hy4 判分**：TCR 全矩阵见 `experiments/validation_report.md`；RCBF/BLESS
+  的首轮候选验证见仓库 `docs/CANDIDATE_RUNS.md`（单 seed、诊断性质）。
+- **未验证**：STREAM / CROWN（缺 `REQUESTS_JSON` 请求规范）、TMOT（`reference_hidden`
+  需与动态 batch 同形）。未跑不等于被证伪。
 
 ## 8. 限制
 
