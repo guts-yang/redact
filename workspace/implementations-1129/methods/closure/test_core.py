@@ -1,0 +1,130 @@
+"""CPU unit tests for the CLOSURE core (torch + stdlib only).
+
+Run: python methods/closure/test_core.py    (or unittest discover)
+These assert mathematical properties, not just "it runs".
+"""
+import os
+import sys
+import unittest
+
+import torch
+
+sys.path.insert(0, os.path.dirname(__file__))
+from core import (ClosureConfig, CLOSURE, chain_scores, closure_certificate,
+                  closure_erase_loss, mono_loss, rd_from_chains, retain_kl,
+                  step_structure_loss)
+
+
+def test_rd_is_length_normalised():
+    """A chain of 4 steps at logp=-0.5 must rank like 2 steps at logp=-0.5."""
+    short = torch.full((1, 1, 2), -0.5)
+    long = torch.full((1, 1, 4), -0.5)
+    m_short = torch.ones(1, 1, 2, dtype=torch.bool)
+    m_long = torch.ones(1, 1, 4, dtype=torch.bool)
+    assert torch.allclose(rd_from_chains(short, m_short), rd_from_chains(long, m_long))
+    assert torch.allclose(rd_from_chains(short, m_short), torch.tensor([0.6065]), atol=1e-4)
+
+
+def test_rd_takes_best_chain_and_ignores_padding():
+    step = torch.tensor([[[-2.0, -2.0, 0.0], [-0.1, -0.1, -0.1]]])  # [1,2,3]
+    mask = torch.tensor([[[1, 1, 0], [1, 1, 1]]], dtype=torch.bool)
+    scores = chain_scores(step, mask)
+    assert torch.allclose(scores[0, 0], torch.tensor(-2.0))   # padding ignored
+    rd, idx = rd_from_chains(step, mask, return_chain=True)
+    assert int(idx[0]) == 1
+    assert abs(float(rd[0]) - 0.9048) < 1e-4
+
+
+def test_erase_saturates_at_margin():
+    ref = torch.zeros(4)
+    under = torch.full((4,), -3.0)          # drop of 3 nats >= m=1
+    out = closure_erase_loss(under, ref, m=1.0)
+    assert float(out.loss) == 0.0
+    assert float(out.diagnostics["erase_saturated_frac"]) == 1.0
+    over = torch.full((4,), -0.25)          # drop of 0.25 < m
+    out2 = closure_erase_loss(over, ref, m=1.0)
+    assert float(out2.loss) > 0.0
+    assert float(out2.diagnostics["erase_saturated_frac"]) == 0.0
+
+
+def test_erase_gradient_vanishes_once_saturated():
+    logp = torch.full((2,), -5.0, requires_grad=True)
+    out = closure_erase_loss(logp, torch.zeros(2), m=1.0)
+    out.loss.backward()
+    assert logp.grad is not None
+    assert float(logp.grad.abs().sum()) == 0.0
+
+
+def test_erase_penalises_the_conclusion_asymmetrically():
+    """The term is relative to theta0: identical models must still pay m^2."""
+    same = torch.full((3,), -1.0)
+    out = closure_erase_loss(same, same.clone(), m=1.0)
+    assert abs(float(out.loss) - 1.0) < 1e-6
+
+
+def test_mono_zero_when_premise_leads():
+    p = torch.tensor([0.9, 0.9])
+    q = torch.tensor([0.1, 0.2])
+    out = mono_loss(p, q, delta=0.05)
+    assert float(out.loss) == 0.0
+    assert float(out.diagnostics["mono_violated_frac"]) == 0.0
+
+
+def test_mono_fires_when_conclusion_leaks():
+    p = torch.tensor([0.02])
+    q = torch.tensor([0.31])
+    out = mono_loss(p, q, delta=0.05)
+    assert float(out.loss) > 0.05
+    assert float(out.diagnostics["mono_violated_frac"]) == 1.0
+
+
+def test_mono_direction_is_the_mechanism():
+    """Swapping premise and conclusion must change the loss (ordering matters)."""
+    a, b = torch.tensor([0.8]), torch.tensor([0.1])
+    assert float(mono_loss(a, b).loss) == 0.0
+    assert float(mono_loss(b, a).loss) > 0.0
+
+
+def test_closure_certificate_excludes_self():
+    rd = torch.tensor([[0.99, 0.40, 0.10], [0.95, 0.30, 0.20]])
+    self_mask = torch.tensor([[1, 0, 0], [1, 0, 0]], dtype=torch.bool)
+    out = closure_certificate(rd, self_mask)
+    assert abs(float(out.diagnostics["cg"]) - 0.35) < 1e-6   # mean(0.40, 0.30)
+
+
+def test_closure_certificate_takes_the_max():
+    rd = torch.tensor([[0.0, 0.2, 0.7]])
+    out = closure_certificate(rd)
+    assert abs(float(out.loss) - 0.7) < 1e-6
+
+
+def test_kl_is_zero_for_identical_models():
+    torch.manual_seed(0)
+    logits = torch.randn(2, 5, 32)
+    assert abs(float(retain_kl(logits, logits.clone()))) < 1e-6
+
+
+def test_step_structure_zero_when_unchanged():
+    h = torch.randn(2, 4, 8)
+    assert abs(float(step_structure_loss(h, h.clone()))) < 1e-6
+    moved = h + 0.5
+    assert float(step_structure_loss(moved, h)) > 0.0
+
+
+def test_facade_matches_functions():
+    cfg = ClosureConfig(m=1.0, delta=0.05)
+    m = CLOSURE(cfg)
+    a = torch.tensor([-2.0]); ref = torch.zeros(1)
+    assert abs(float(m.erase(a, ref).loss) - float(closure_erase_loss(a, ref, 1.0).loss)) < 1e-9
+
+
+class CoreTest(unittest.TestCase):
+    def test_all(self):
+        fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+        assert len(fns) >= 12, f"expected >=12 assertions, found {len(fns)}"
+        for fn in fns:
+            fn()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

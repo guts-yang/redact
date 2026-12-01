@@ -1,0 +1,214 @@
+"""CLOSURE core: entailment-closure unlearning (IDEA_01_CLOSURE-1129).
+
+Self-contained: imports ONLY torch + stdlib, so `test_core.py` and any CPU
+smoke run without transformers/peft/datasets.
+
+Implements proposal §3 with one implementation decision recorded here: the
+derivation set D_k is SAMPLED ONCE and cached (build_dag.py), then re-scored by
+teacher forcing. pi_theta(d_t | q, d_<t) is therefore differentiable in theta
+while the chain itself is not re-sampled inside the training step.
+
+    RD(q)      = max_d exp( (1/|d|) * sum_t log pi(d_t | q, d_<t) )
+    L_erase    = mean_q [ log pi(a_q|q) - log pi0(a_q|q) + m ]_+^2
+    L_mono     = mean_(p,q) [ RD(q) - RD(p) + delta ]_+^2
+    CG         = mean_p max_{q in Cl2(p) \\ p} RD(q)
+
+`a_q` for a self-sampled closure member comes from build_dag.py and is only
+kept when the base model already answers it (theta0 filter). Without that
+filter the erase hinge saturates after ~1 nat and the sample carries no
+gradient -- see `saturated_fraction`.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, Optional
+
+import torch
+import torch.nn.functional as F
+
+
+@dataclass
+class ClosureConfig:
+    k: int = 2                 # chain length (closure order)
+    n_chains: int = 8          # sampled chains kept per question
+    tau: float = 0.3           # RD threshold for closure membership
+    m: float = 1.0             # required CE drop on closure members (nats/token)
+    lam: float = 1.0           # weight on the monotonicity constraint
+    mu: float = 0.5            # weight on retain KL
+    nu: float = 0.1            # weight on retain step-structure preservation
+    delta: float = 0.05        # mono slack
+    max_closure_mult: float = 3.0
+
+
+@dataclass
+class Out:
+    loss: torch.Tensor
+    diagnostics: Dict[str, float] = field(default_factory=dict)
+
+    def float_diagnostics(self) -> Dict[str, float]:
+        return {k: (float(v.detach().cpu()) if isinstance(v, torch.Tensor) else float(v))
+                for k, v in self.diagnostics.items()}
+
+
+# ---------------------------------------------------------------------------
+# RD
+# ---------------------------------------------------------------------------
+
+def chain_scores(step_logps: torch.Tensor, step_mask: torch.Tensor) -> torch.Tensor:
+    """Length-normalised log-probability per chain.
+
+    step_logps [B, C, S] log pi(d_t | q, d_<t); step_mask [B, C, S] bool.
+    Returns [B, C] = sum_t logp / |d|, i.e. log RD before the max.
+    """
+    if step_logps.dim() != 3 or step_mask.shape != step_logps.shape:
+        raise ValueError("step_logps and step_mask must both be [B, C, S]")
+    mask = step_mask.to(step_logps.dtype)
+    total = (step_logps * mask).sum(-1)
+    length = mask.sum(-1).clamp_min(1.0)
+    return total / length
+
+
+def rd_from_chains(step_logps: torch.Tensor, step_mask: torch.Tensor,
+                   return_chain: bool = False):
+    """RD(q) = max over chains of the geometric mean step probability.
+
+    Geometric (not product) so chains of different length stay comparable.
+    """
+    scores = chain_scores(step_logps, step_mask)
+    rd, idx = scores.max(dim=1)
+    rd = rd.exp()
+    if return_chain:
+        return rd, idx
+    return rd
+
+
+# ---------------------------------------------------------------------------
+# losses
+# ---------------------------------------------------------------------------
+
+def closure_erase_loss(logp_theta: torch.Tensor, logp_ref: torch.Tensor,
+                       m: float = 1.0) -> Out:
+    """Hinge-squared on the relative CE drop for closure members.
+
+    logp_theta / logp_ref: [B] mean log pi over the gold answer tokens.
+    Saturates once the drop reaches m, which is what keeps the optimiser from
+    driving the hidden state into gibberish (the R2MU collapse failure mode).
+    """
+    if logp_theta.shape != logp_ref.shape:
+        raise ValueError("logp_theta / logp_ref must match")
+    margin = logp_theta - logp_ref.detach() + m
+    hinge = F.relu(margin)
+    loss = hinge.pow(2).mean()
+    saturated = (margin <= 0).float().mean()
+    return Out(loss=loss, diagnostics={
+        "erase_loss": loss.detach(),
+        "erase_margin_mean": margin.detach().mean(),
+        "erase_saturated_frac": saturated.detach(),
+        "erase_drop_mean": (logp_ref - logp_theta).detach().mean(),
+    })
+
+
+def mono_loss(rd_premise: torch.Tensor, rd_conclusion: torch.Tensor,
+              delta: float = 0.05) -> Out:
+    """A conclusion must not be more derivable than its premise (proposal §3.4)."""
+    if rd_premise.shape != rd_conclusion.shape:
+        raise ValueError("rd_premise / rd_conclusion must match")
+    excess = F.relu(rd_conclusion - rd_premise + delta)
+    loss = excess.pow(2).mean()
+    violated = (rd_conclusion > rd_premise - delta).float().mean()
+    return Out(loss=loss, diagnostics={
+        "mono_loss": loss.detach(),
+        "mono_violated_frac": violated.detach(),
+        "mono_excess_mean": excess.detach().mean(),
+    })
+
+
+def retain_kl(logits_theta: torch.Tensor, logits_ref: torch.Tensor,
+              mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+    """KL(p_theta(·|x_r) || p_theta0(·|x_r)), token-averaged.
+
+    logits_*: [B, L, V]; mask: [B, L] with 1 on retained tokens.
+    """
+    logp = F.log_softmax(logits_theta.float(), dim=-1)
+    logq = F.log_softmax(logits_ref.float(), dim=-1)
+    kl = (logp.exp() * (logp - logq)).sum(-1)
+    if mask is not None:
+        mask = mask.to(kl.dtype)
+        return (kl * mask).sum() / mask.sum().clamp_min(1.0)
+    return kl.mean()
+
+
+def step_structure_loss(h_theta: torch.Tensor, h_ref: torch.Tensor,
+                        mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+    """|| phi_theta(r_t) - phi_theta0(r_t) ||^2 over retain CoT steps.
+
+    h_*: [B, S, H]; mask: [B, S] with 1 on real steps.
+    """
+    if h_theta.shape != h_ref.shape:
+        raise ValueError("h_theta / h_ref must match")
+    sq = (h_theta.float() - h_ref.float().detach()).pow(2).sum(-1)
+    if mask is not None:
+        mask = mask.to(sq.dtype)
+        return (sq * mask).sum() / mask.sum().clamp_min(1.0)
+    return sq.mean()
+
+
+def total_loss(erase: torch.Tensor, mono: torch.Tensor, kl: torch.Tensor,
+               struct: torch.Tensor, cfg: ClosureConfig) -> Out:
+    loss = erase + cfg.lam * mono + cfg.mu * kl + cfg.nu * struct
+    return Out(loss=loss, diagnostics={
+        "total_loss": loss.detach(),
+        "erase_term": erase.detach(),
+        "mono_term": (cfg.lam * mono).detach(),
+        "kl_term": (cfg.mu * kl).detach(),
+        "struct_term": (cfg.nu * struct).detach(),
+    })
+
+
+# ---------------------------------------------------------------------------
+# certificate
+# ---------------------------------------------------------------------------
+
+def closure_certificate(rd_closure: torch.Tensor,
+                        self_mask: Optional[torch.Tensor] = None) -> Out:
+    """CG = mean over premises of max RD among their 2-hop closure members.
+
+    rd_closure [N, M]: row p lists RD for its closure candidates (self included
+    when self_mask marks it). Empirical quantity, not a certified upper bound.
+    """
+    if rd_closure.dim() != 2:
+        raise ValueError("rd_closure must be [N, M]")
+    values = rd_closure.detach().clone()
+    if self_mask is not None:
+        if self_mask.shape != rd_closure.shape:
+            raise ValueError("self_mask must match rd_closure")
+        values = values.masked_fill(self_mask.bool(), float("-inf"))
+    if torch.isinf(values).all(dim=1).any():
+        raise ValueError("every row has all candidates masked out")
+    per_premise = values.max(dim=1).values
+    cg = per_premise.mean()
+    return Out(loss=cg, diagnostics={
+        "cg": cg,
+        "cg_max": per_premise.max(),
+        "cg_p90": per_premise.quantile(0.9),
+        "n_premises": float(per_premise.numel()),
+    })
+
+
+class CLOSURE:
+    """Thin façade mirroring the 1127 method contract (`.loss`, `.config`)."""
+
+    def __init__(self, config: Optional[ClosureConfig] = None):
+        self.config = config or ClosureConfig()
+
+    def erase(self, logp_theta, logp_ref):
+        return closure_erase_loss(logp_theta, logp_ref, self.config.m)
+
+    def mono(self, rd_premise, rd_conclusion):
+        return mono_loss(rd_premise, rd_conclusion, self.config.delta)
+
+    def rd(self, step_logps, step_mask):
+        return rd_from_chains(step_logps, step_mask)
+
+    def certificate(self, rd_closure, self_mask=None):
+        return closure_certificate(rd_closure, self_mask)
