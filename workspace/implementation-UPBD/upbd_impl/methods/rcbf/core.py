@@ -25,7 +25,9 @@ class RCBFConfig:
 def barrier_scores(hidden: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     if hidden.shape[-1] != weight.shape[0]:
         raise ValueError("hidden and barrier dimensions differ")
-    return hidden @ weight
+    # The barrier weight is an fp32 parameter; the model runs in bf16 under the
+    # decisive preset, so align the matmul dtype instead of failing on load.
+    return hidden @ weight.to(hidden.dtype)
 
 
 def safety_loss(scores: torch.Tensor, eta: float) -> torch.Tensor:
