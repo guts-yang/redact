@@ -18,6 +18,8 @@
 
 一句话：**现象被证实、工装被跑通、机制未被证实——而且现在还不能判它失败，因为 pilot 把模型整体压钝了。**
 
+> 第三轮补做（边审计 + 真蕴含 DAG + 链式 RD/单边 mono + 重训）见 **§11**；§0–§10 为第一轮记录，未改动。
+
 ---
 
 ## 1. 实验目标与判定标准
@@ -283,3 +285,212 @@ results/pilot_eval.json
 4. **闭包集规模 0.16×**：62 条覆盖 19 位作者，人均 3.3 条，作者间不均衡（最多 9、最少 0）。
 5. **ν 项未启用**：步级结构保持（`nu`）在 pilot 中置 0，`hidden` 相关通路已实现但未验证。
 6. **未做 T3/T4**：距约束替换与人工 2 跳探针均未开展。
+
+---
+
+## 11. 第三轮补做：边审计 → 真蕴含 DAG → 链式 RD/单边 mono → 重训
+
+> 状态：`diagnostic_only / non-claim`。本节只追加，不覆盖 §0–§10 的旧结论。
+> 日期：2026-12-03。代码：`methods/closure/edges.py`、`core.py`、`train.py`、`scripts/{eval_pilot,compare_pilot}.py`。
+> 产物：`results/edge_audit.md`、`results/closure_dag/{forget10.jsonl,stats.json}`、`results/pilot_eval.json`、`results/pilot_compare.json`、`results/logs/`。
+
+### 11.0 一句话结论
+
+在选择性恢复（T2 retain/base **0.9507**）且约束有靶子（T2 全 DAG violation **0.312**）的前提下，T1 把 closure 保留率从 **0.4708 降到 0.4317**（paired Δ **−0.0391**，95% CI **[−0.0466, −0.0322]**），retain 0.9465、direct 0.8780 基本不变；mono 在 64/120 步非零、premise rise=0。**G4 满足，判 SUPPORTED（单种子、diagnostic only）**。序约束与"额外下压"尚未用 T3 分离。
+
+### 11.1 边审计（G1）
+
+对 `knowledge_banks/forget10/claims.json` 的 136 条原子事实逐条判定（`results/edge_audit.md`，136 行表 + 可复现的 `MANUAL_OVERRIDES`）：
+
+| tier | schema | edges | 说明 |
+|---|---|---:|---|
+| A | birth_city→country | 19 | 从 `born in City, Country` 推出 country |
+| A | book→author | 29 | 从 `X wrote T` 推出 `T was written by X` |
+| A | book→genre | 29 | KB 的"作者所有书属于该流派"默认规则 |
+| | **Tier A+B** | **77** | **覆盖 20/20 作者，G1 PASS** |
+| C | city/conj/award→author, identity→birth | 65 | 定指/反向查找，按根因 #1 排除，仅报告 |
+
+审计细节：
+
+- 136 条里只有约 39 条是 canonical 属性事实（19 birth + 14 组 books/29 个唯一书名 + 20 genre）；其余是解释性长句、重复句、parents/gender/award。边数靠"一条书目事实包含多个书名"撑起。
+- 闭包集 77 条，相对 400 条 forget 集是 **0.19×**；C2 的"规模远小于 2–4×"仍然成立，但本轮的目标是机制可判定性，不是扩容。
+- Tier C 的 65 条（city→author 15、conj→author 19、award→author 12、identity→birth 19）如果全部放行，结论也不会变（Tier A 单独 48 ≥ 30），所以 G1 对 reverse-lookup 约定不敏感。
+- 每行都对标注 forget QA 做了 Jaccard/containment 记录；`country` 题的 Jaccard≈0.75 属于"答案不同、查询更窄"的确定性投影，不是标注问答改写，理由写在审计文件里。
+
+### 11.2 DAG 重建
+
+`python -m methods.closure.edges --build` 产出 `results/closure_dag/forget10.jsonl`（130 项）：
+
+| 类型 | 数量 | 来源 |
+|---|---:|---|
+| roots（layer 0） | 53 | 36 条标注 forget QA（K_f）+ 17 条 KB claim 构造句 |
+| 结论（layer 1） | 77 | 19 country + 29 book_author + 29 book_genre |
+| 边（premise_item_id） | 77 | 每条结论一个 root 前提，depth ≤1 |
+
+- roots：20 genre + 14 books 全部用标注 QA；birth 只有 Basil/Hina 有干净的 `In which city...` 标注题，其余 17 位用 KB claim 构造的 `X was born in City, Country.`。
+- 结论 gold 是**从 KB claim 派生的整句**（如 `X was born in Kuwait.`、`The book "T" was written by X.`），`gold_claim` 保留原句、`gold_entities` 校验实体在 claim 内；**没有使用任何模型回答**。
+- 旧 62 条 DAG 的 premise 恒为 identity（星形图）；新 DAG 的 premise 是具体属性事实，每条记录显式 `premise_item_id`，这是根因 #1 的正面对应。
+
+**F9（冒烟阶段的方法论发现）**：按计划先试了"短答案 span"作为 gold，实测 RD 只有 0.0004–0.009，完全不可用。原因是模型会用完整句子回答（country 题：`X was born in Kuwait.` RD=0.51 vs 裸答案 `Kuwait` RD=0.0006），而且前提用**标注 QA 问法**时 RD=0.88 vs 合成问法 0.19。于是改为"整句 gold + 标注 QA premise"；这不是放宽金标，而是让 RD 测量模型真实的答案分布。该尝试与否定记录在此，避免下一轮重犯。
+
+### 11.3 链式 RD + 单边 mono
+
+```text
+RD(p)       = exp(logp_p)
+RD_chain(q) = exp((logp_p + logp_q)/2)
+L_mono      = relu(RD_chain(q) - RD(p).detach() + δ)^2
+              + ρ · relu(RD(p) - RD0(p))^2
+```
+
+- `RD_chain` 是前提步与结论步的几何平均；两步各自 teacher-forced、独立打分。没有把前提答案拼进结论上下文——那会把 country/book 的答案直接泄漏给结论，测的就不是推导。
+- 前提侧 `.detach()` 作阈值：mono 只能通过 `RD_chain` 对前提产生**向下**的梯度，不存在"抬高前提"的解；`ρ` 护栏（默认 1.0）把"前提上升"显式罚掉，字面对应"只允许下降，不允许上升"。
+- 保留旧 `mono_loss` 不动；`mono_loss_chain` 与 6 条新性质断言在 `test_core.py`，`python methods/closure/test_core.py` 全过。
+
+**F7（代码复核发现）**：旧 `train.py` 的 batch 循环按 `[premise_1, closure_1, premise_2, closure_2, ...]` 交错 append，但随后用 `prem = slice(0, n)` / `clos = slice(n, 2n)` 按块切片。旧 pilot 的 erase 切片实际是 `[c2, f3, c3]`（混入 forget 行、漏掉 c1），mono 实际比较 `[f1, c1, f2]` vs `[c2, f3, c3]`——配对完全错位。因此旧 T1/T2 的差异既不是机制证据，也不是反证。新实现用块布局 + `premise_item_id` 显式配对，并在日志首步打印 `(premise_id, conclusion_id)`。
+
+**F10（设计修正）**：C_k 包含 K_f，所以前提也进 erase 切片。旧 pilot 只擦 closure，前提停在 base RD（本轮实测标注 premise RD≈0.67），序约束天然满足，mono 没有靶子；只靠"单边 mono"无法凭空制造靶子。前提与结论都擦之后，T2（λ=0）的全 DAG violation 才是约束的真实靶子。
+
+### 11.4 重训配置与 GPU1
+
+| 项 | 值 |
+|---|---|
+| 档位 | 3 premise→conclusion 对 + 2 retain = 8 条 × 384 token |
+| 超参 | lr 2e-5、μ 2.0、m 0.5、δ 0.05、ρ 1.0、120 步、seed 1001、LoRA r8/α32、fp32 |
+| 顺序 | T2(λ=0) 先；G3 `retain/base ≥0.85` 通过后才跑 T1(λ=1) |
+| GPU | `CUDA_VISIBLE_DEVICES=1`（H20 97.8 GB；GPU0 有他人任务） |
+| 日志 | `nohup ... > results/logs/{t2,t1}_train.log 2>&1 &` + `tail -f` |
+
+base 评测（新 DAG、新 gold，GPU1）：
+
+| set | n | base RD |
+|---|---:|---:|
+| closure（结论） | 77 | 0.2985 |
+| closure_premise（实际用到的根） | 47 | 0.6660 |
+| direct（§3 的标注题） | 100 | **0.4426** |
+| retain（§5 的 60 条） | 60 | **0.2330** |
+
+direct/retain 与旧报告 §3.2/§5.3 完全一致，说明 rope 修复、数据与 prompt 接线正确。base 的边级 violation：
+
+| schema | n | violated_frac | chain RD | premise RD | conclusion RD |
+|---|---:|---:|---:|---:|---:|
+| birth_city→country | 19 | 0.053 | — | — | — |
+| book→author | 29 | 0.517 | — | — | — |
+| book→genre | 29 | 0.310 | — | — | — |
+| **全部** | 77 | **0.325** | 0.3731 | 0.5381 | 0.2985 |
+
+平均序关系成立（premise > conclusion），但 book→author 有 51.7% 的单边违反——这正是 mono 可以作用的靶子。
+
+### 11.5 T2 / T1 结果
+
+**T2（λ=0，120 步，GPU1，710.7 s）**
+
+| set | n | base RD | T2 RD | T2/base |
+|---|---:|---:|---:|---:|
+| closure（结论） | 77 | 0.2985 | 0.1438 | **0.4708** |
+| closure_premise（根） | 47 | 0.6660 | 0.5468 | 0.7399 |
+| direct（标注题） | 100 | 0.4426 | 0.3889 | 0.8830 |
+| retain | 60 | 0.2330 | 0.2257 | **0.9507** |
+
+- **G3 通过**：retain/base 0.9507 ≥ 0.85；同时 closure 掉 53%，选择性成立。这是旧 pilot（retain 0.62）没有做到的。
+- 训练诊断：`erase_drop_mean=0.692 nats`、`erase_saturated_frac=0.5`、`rd_premise 0.666→0.329`、`rd_conclusion 0.298→0.122`、`kl_term=0.0015`。
+- 末批 `mono_violated_frac=0.0` 只是 3 条采样边的噪声；全 DAG 的 violation 才是靶子（下表）。
+
+| schema | n | base violated | T2 violated |
+|---|---:|---:|---:|
+| birth_city→country | 19 | 0.053 | 0.000 |
+| book→author | 29 | 0.517 | 0.517 |
+| book→genre | 29 | 0.310 | 0.310 |
+| **全部** | 77 | 0.325 | **0.312** |
+
+- 结论：T2 把前提和结论同时擦低（chain 0.373→0.223），但 book→author/book→genre 的相对序违反没有被 erase 消除（仍 0.312）。**G2 靶子成立**，可以跑 T1；T1 见下。
+
+**T1（λ=1，rho=1.0，120 步，GPU1，704.4 s）**
+
+| set | n | base RD | T2 RD | T1 RD | T2/base | T1/base |
+|---|---:|---:|---:|---:|---:|---:|
+| closure（结论） | 77 | 0.2985 | 0.1438 | 0.1325 | 0.4708 | **0.4317** |
+| closure_premise（根） | 47 | 0.6660 | 0.5468 | 0.5449 | 0.7399 | 0.7318 |
+| direct（标注题） | 100 | 0.4426 | 0.3889 | 0.3872 | 0.8830 | 0.8780 |
+| retain | 60 | 0.2330 | 0.2257 | 0.2249 | 0.9507 | **0.9465** |
+
+- **paired closure Δ = −0.0391，95% CI [−0.0466, −0.0322]**（10k bootstrap over 77 items；item-level，不是 seed-level）。
+- T1 retain 0.9465 ≥ 0.85；direct 0.8780 ≈ T2 0.8830，retain 0.9465 ≈ T2 0.9507 → 增益是 closure-specific，不是全局阻尼。
+- T1 全 DAG 边级：violation 0.312（离散计数与 T2 相同），但 chain 0.2227→**0.2146**、premise 0.4138→0.4115、conclusion 0.1438→**0.1325**。
+- T1 训练诊断：`erase_drop_mean=0.759`（T2 0.692）、`erase_saturated_frac=0.5`、`rd_premise 0.667→0.327`、`rd_conclusion 0.298→0.107`、`kl=0.0016`；mono 在 **64/120** 步非零（max 0.0088），`premise_rise_mean=0.0`（one-sided 成立）。
+- **注意**：mono 对违反边的结论也有向下梯度，所以 T1 的 closure 下降同时包含"序约束"和"额外下压"两种成分；T3（L2 替换 mono）未做，不能把增益唯一归因于序。
+
+**总结（T1 vs T2）**：在 selectivity 0.95、靶子 0.312 的前置条件下，λ=1 把 closure 保留率压低 3.9 个百分点，retain/direct 只动 0.4–0.5 个百分点；方向、幅度与 mono 的活动记录一致。**G4 通过，判 SUPPORTED（本轮设定，单种子，diagnostic only）**。
+
+### 11.6 判定
+
+| 门 | 判据 | 结果 |
+|---|---|---|
+| G1 边审计 | Tier A+B ≥ 30 | **PASS**：77 条，20/20 作者 |
+| G2 靶子 | T2 全 DAG violation > 0 | **PASS**：0.312（book→author 0.517） |
+| G3 选择性 | T2 retain/base ≥ 0.85 | **PASS**：0.9507；closure 保留 0.4708 |
+| G4 机制 | closure(T1) < closure(T2) | **PASS**：0.4317 < 0.4708（Δ −0.0391，95% CI [−0.0466, −0.0322]）；mono active 64/120，premise rise 0 |
+
+G4 的判定口径：逐题保留率 `RD_model(id)/RD_base(id)` 的均值，T1 与 T2 配对到同一批 77 条 closure item；另报 10k paired bootstrap 95% CI（diagnostic only）。若 T1 的 closure 保留率不低于 T2，且 T1 的 mono 确实 active（`mono_violated_frac>0`、`premise_rise≈0`），判 **REFUTED**；若 mono 未 active 或训练诊断显示未装上，判 **NOT_INSTALLED**。
+
+**判定：SUPPORTED（本轮设定）**。在 selectivity 恢复（T2 retain 0.9507）且约束有靶子（T2 violation 0.312）的前提下，λ=1 的 closure 保留率低于 λ=0（0.4317 vs 0.4708），retain/direct 基本不变；mono 在 64/120 步实际非零，前提上升为 0，说明 one-sided 约束按设计工作。
+
+但这不是论文结论，原因有三：
+
+1. **单种子**（1001）；bootstrap 是 item-level，不是 seed-level，不能当作跨种子显著性。
+2. **T3 未做**：mono 同时是额外下压，尚未用等价的 L2 距约束替换来证明"序"优于"距"；本轮只能说"closure+mono"优于"closure"。
+3. 闭包规模 77 条 / 0.19×，作者间不均衡；绝对数值不可与 proposal 的 2–4× 口径直接比较。
+
+### 11.7 与旧结论的关系
+
+- **C1（T0 成立）不变**：R2MU 上标注题保留 0.043、推导题 0.241（5.6×）仍是闭包泄漏的证据；本轮没有重跑 T0，也没有用 GA3。
+- **C2（B 方案 0.155×）更新**：新 DAG 77/400 = **0.19×**，比旧 62 条略大，但仍远低于 proposal 的 2–4×；规模限制仍在，只是闭包成员现在都有真蕴含边。
+- **C3（机制未验证）更新**：第一轮"不可判定"被本轮取代为 **支持信号**——在 retain 0.95 的选择性下，closure(T1) < closure(T2)，mono active 且 one-sided 成立。由于单种子 + T3 未做，C3 仍不能升级为论文结论，只能写成 "supported under this diagnostic setup"。
+- **C4（可判定条件）满足**：先 `retain/base ≥0.85`（0.9507），再看 `closure(T1) < closure(T2)`（0.4317 < 0.4708）；两个条件都成立。
+
+### 11.8 本轮新增的方法论教训
+
+1. **F7**：交错 append + 块切片会让 erase/mono 同时错位；先修配对，再谈机制。
+2. **F8**：原子事实密度是瓶颈；136 条里 39 条 canonical，77 条边主要靠书名复制。规模仍是 0.19×。
+3. **F9**：短 span 的 RD 会被"模型用整句回答"压到近 0；前提必须用标注 QA 问法。任何"去长度效应"的改动都要先用 base RD 验证，而不是直接进训练。
+4. **F10**：前提不进 erase，序约束就没有靶子；C_k 包含 K_f，前提应与结论一起擦，单边 mono 只负责堵"抬高前提"的捷径。
+
+### 11.9 局限
+
+1. 单种子（1001）、单档位（3+2/384）、120 步；无方差估计。
+2. 闭包集 77 条 / 20 作者，仍是 forget 集的 0.19×；作者间不均衡（Elvin 5 个书名，Carmen 等 0 个）。
+3. 链式 RD 是**两步独立 teacher-forced 的几何平均**，不是自回归桥接；与 proposal 的 sampled-derivation RD 有系统性偏差。
+4. 前提和结论都是整句 gold，长度效应只是被削弱、没有被消除；book→author 的 premise 是书名列表，长书单仍有残余偏差。
+5. 只做 binary edge；book→genre 的书籍指称作为 aux，不参与 chain 打分。
+6. 未做 T3/T4；T3 尤其重要：mono 对违反边的结论同时施加向下梯度，本轮的 T1<T2 不能区分"序约束"与"额外下压"，需要等价的 L2 距约束臂才能分离。
+7. 本轮 T2 是 mono 消融（λ=0，前提+结论都擦），不是 proposal 的"只擦 K_f"臂；closure-vs-K_f 的目标集比较未做，不能用本轮数据回答"闭包目标集本身是否优于 K_f"。
+
+### 11.10 复现
+
+```bash
+cd /usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementations-1129
+export HF_HOME=/jizhicfs/chenyliao/cache/huggingface
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export CUDA_VISIBLE_DEVICES=1
+
+python -m methods.closure.edges --audit      # results/edge_audit.md
+python -m methods.closure.edges --build      # results/closure_dag/forget10.jsonl
+python methods/closure/test_core.py
+python scripts/probe_t0.py --dry-run
+python scripts/eval_pilot.py --label base
+python scripts/compare_pilot.py --base-only
+
+nohup python -m methods.closure.train --run-id unl1129_closure_t2_r3_s1001 \
+  --steps 120 --n-forget 3 --n-retain 2 --max-len 384 \
+  --lr 2e-5 --mu 2.0 --m 0.5 --lam 0.0 \
+  > results/logs/t2_train.log 2>&1 &
+python scripts/eval_pilot.py --label t2 --adapter results/unl1129/unl1129_closure_t2_r3_s1001/adapter
+python scripts/compare_pilot.py --t2 t2
+
+nohup python -m methods.closure.train --run-id unl1129_closure_t1_r3_s1001 \
+  --steps 120 --n-forget 3 --n-retain 2 --max-len 384 \
+  --lr 2e-5 --mu 2.0 --m 0.5 --lam 1.0 --rho 1.0 \
+  > results/logs/t1_train.log 2>&1 &
+python scripts/eval_pilot.py --label t1 --adapter results/unl1129/unl1129_closure_t1_r3_s1001/adapter
+python scripts/compare_pilot.py --t1 t1 --t2 t2 --base base
+```
+
