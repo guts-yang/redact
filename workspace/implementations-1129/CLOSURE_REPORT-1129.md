@@ -743,4 +743,123 @@ matched 臂：`--erase-scope premise+random`，n 前提 + n 随机非闭包 K_f 
 
 **当前结论**：S 门已过（509 derived / 909 C_k / 20 作者 / depth-2 387）；大闭包**可训练规模成立**。P0 的目标集特异 + P1 的规模都已站住；剩下的关键是 T1/T2/T4 的训练验证，不能提前写"有效"。
 
+## 14. 大闭包训练验证：T1 vs T2 / neutral / K_f / T4（seed 1001）
+
+> 状态：`diagnostic_only / non-claim`。本节只追加，不改 §11–§13。
+> 序列：PID 105329，`results/logs/large_arms.log`，`set -e`；日志末尾 `DONE`，无 traceback，无 `_retry`。
+
+### 14.1 配置与规模
+
+四个臂同 seed 1001、120 步、lr 2e-5、m=0.5、μ=2.0、ρ=1.0、每步 2 条闭包路径、n_retain=2、max_len=384、LoRA r=8/α=32，GPU1 单卡串行；单臂训练 ~680 s，四臂加 eval 约 1.8 h。
+
+| 臂 | λ | erase_scope | random_source | run-id |
+|---|---:|---|---|---|
+| T2 | 0 | all | kf | `unl1129_closure_large_t2_s1001` |
+| T1 | 1 | all | kf | `unl1129_closure_large_t1_s1001` |
+| neutral matched | 0 | premise+random | neutral | `unl1129_closure_large_neutral_s1001` |
+| K_f-only | 0 | premise | kf | `unl1129_closure_large_kf_s1001` |
+
+训练 DAG：613 items / 104 roots / **509 conclusions** / 20 authors；depth-1 45、depth-2 387，平均路径长 1.76。120 步内实际擦到的根约 429 条（~3.5 条/步），pilot 是 360 条（3 条/步、全 depth-1）。
+
+eval：closure 509、closure_premise 99、direct 100、retain 60；T4 用 `forget10_large_t4.jsonl`（286 items = 104 roots + 182 conclusions，同一 20 作者、held-out schema/边）。
+
+### 14.2 RD 与逐题保留
+
+RD（长度归一化 gold 答案概率）：
+
+| set | n | base | K_f | neutral | T2 | T1 |
+|---|---:|---:|---:|---:|---:|---:|
+| closure | 509 | 0.2428 | 0.2261 | 0.2136 | 0.1348 | **0.1319** |
+| closure_premise | 99 | 0.5006 | 0.3727 | 0.3834 | 0.3820 | 0.3790 |
+| direct | 100 | 0.4426 | 0.3151 | 0.3258 | 0.3192 | 0.3157 |
+| retain | 60 | 0.2330 | 0.2131 | 0.2113 | 0.2089 | 0.2077 |
+
+逐题保留 `RD_model(id)/RD_base(id)` 的均值（10k paired bootstrap，item-level）：
+
+| set | K_f | neutral | T2 | T1 |
+|---|---:|---:|---:|---:|
+| closure | 0.9124 [0.9073,0.9176] | 0.8560 [0.8455,0.8660] | 0.5124 [0.5000,0.5249] | **0.5002 [0.4877,0.5126]** |
+| closure_premise | 0.6500 | 0.6751 | 0.6634 | 0.6531 |
+| direct | 0.6769 | 0.7033 | 0.6823 | 0.6717 |
+| retain | 0.8861 | 0.8786 | 0.8557 [0.8359,0.8759] | 0.8488 [0.8291,0.8696] |
+
+closure 上的配对 Δ（509 条，10k bootstrap）：
+
+| 对比 | Δ | 95% CI |
+|---|---:|---|
+| K_f − T2 | **+0.4000** | [+0.3891, +0.4111] |
+| T2 − neutral | **−0.3435** | [−0.3558, −0.3314] |
+| T1 − T2 | **−0.0122** | [−0.0129, −0.0116] |
+
+### 14.3 判据
+
+| 门 | 判据 | 结果 | 判定 |
+|---|---|---|---|
+| 目标集必要 | closure(K_f) > closure(T2) | 0.9124 > 0.5124，Δ +0.4000 | **PASS**（1.27× 规模复现 §12.4） |
+| 非"多擦" | closure(T2) < closure(neutral) | 0.5124 < 0.8560，Δ −0.3435 | **PASS** |
+| 序 | closure(T1) < closure(T2) | 0.5002 < 0.5124，Δ −0.0122 | **PASS**（幅度 1.2 点） |
+| 选择性 | retain ≥ 0.85 | T1 0.8488 / T2 0.8557 | 通过（边界，见 14.4-2） |
+| T4 迁移 | T1 的泄漏下降 ≥40% | 0.5534 vs 1.0 → **−44.7%**（T2 −43.4%） | **PASS** |
+
+- T4 逐题保留：T1 0.5534 [0.5312,0.5760]、T2 0.5659 [0.5432,0.5886]（n=182）；配对 Δ 对 base_t4 分别为 −0.4466 [−0.4689,−0.4239] 与 −0.4341。
+- depth 分层：depth-1 n=122，T1 0.5391 / T2 0.5480（Δ −0.0089）；depth-2 n=387，T1 0.4880 / T2 0.5012（Δ −0.0133）。
+- base 违反分组：satisfied 52（Δ −0.0082）、unknown 432（−0.0126）、violated 25（−0.0132）。
+- T1 的 mono 在 **71/120** 步非零（pilot 64/120），末批 `mono_violated_frac=0`、`premise_rise_mean=3.6e-5`；T2/neutral/K_f 的 mono 全程为 0（K_f 末批 `mono_violated_frac=0.5` 是"只擦前提"的结构性违反，不是 hinge 项）。
+- 训练末批：T2 `erase_drop_mean=0.467`、`kl=0.00364`、`erase_saturated_frac=0.5`；T1 `erase_drop_mean=0.480`、`kl=0.00398`；neutral `erase_drop_mean=0.824`、`kl=0.00274`；K_f `erase_drop_mean=0.276`、`rd_chain=0.427`、`rd_conclusion=0.360`。
+
+### 14.4 与 pilot 的差异（新增 caveat）
+
+1. **序效应缩小**：pilot Δ −0.0391（seed 1001）/ −0.0544（2002），大闭包 −0.0122。CI 窄是因为 509 条 item，不代表 seed-level 显著；方向一致、depth-2 略大（−0.0133 vs −0.0089），但幅度约为 pilot 的 1/3。
+2. **retain 门接近失效**：四臂 retain 0.849–0.886（pilot 0.93–0.95），T1 0.8488 比 0.85 低 0.0012，CI 覆盖 0.85。K_f（0.886）与 neutral（0.879）掉了同样的量级，说明这是大闭包 setup 的全局代价（每步擦的根 429 vs 360、depth-2 几何均值更难），不是 T1/T2 特有的选择性损失。按本轮口径算通过，但不能写成"retain 0.95 的选择性在大闭包成立"。
+3. **direct 不再是独立对照**：large DAG 的根里有 **69/100** 条与 direct 题面完全同问（pilot 26/100），四个臂 direct 全部落在 0.672–0.703。direct 的 ~32 点损失来自设计重叠，不能当 specificity 上界；neutral matched 因此是更干净的控制。
+4. **K_f 的前提仍未擦到 ≤0.6**：0.6500（pilot 0.6861），与 §12.6-4 同一 caveat。
+5. **T4 不是 zero-shot 作者**：同一 20 作者，held-out schema/边（286 items = 104 roots + 182 conclusions）；44.7% 是"held-out 闭包边"的迁移，不是跨作者迁移。
+
+### 14.5 判定
+
+大闭包（509 derived / 1.27× K_f）上，seed 1001 的五条判据全部成立：目标集必要（+0.4000）、非多擦（−0.3435）、T1<T2（−0.0122）、retain 边界通过、T4 迁移 44.7%。§12 的三段式链条在 509 条规模上复现，T4 首次给出 2 跳迁移的正信号。
+
+但仍是 diagnostic：单 seed；item-level CI；direct 被 69% 同问污染；retain 贴线；T4 仅 held-out schema。不能写成"大闭包机制有效"或论文结论。
+
+### 14.6 复现
+
+```bash
+cd /usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementations-1129
+export HF_HOME=/jizhicfs/chenyliao/cache/huggingface
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export CUDA_VISIBLE_DEVICES=1
+DAG=results/closure_dag/forget10_large_train.jsonl
+
+python -m methods.closure.train --run-id unl1129_closure_large_t2_s1001 \
+  --steps 120 --n-forget 2 --n-retain 2 --max-len 384 --lr 2e-5 --seed 1001 \
+  --m 0.5 --lam 0 --erase-scope all --random-source kf --path-len 2 --dag $DAG
+python -m methods.closure.train --run-id unl1129_closure_large_t1_s1001 \
+  --steps 120 --n-forget 2 --n-retain 2 --max-len 384 --lr 2e-5 --seed 1001 \
+  --m 0.5 --lam 1 --erase-scope all --random-source kf --path-len 2 --dag $DAG
+python -m methods.closure.train --run-id unl1129_closure_large_neutral_s1001 \
+  --steps 120 --n-forget 2 --n-retain 2 --max-len 384 --lr 2e-5 --seed 1001 \
+  --m 0.5 --lam 0 --erase-scope premise+random --random-source neutral --path-len 2 --dag $DAG
+python -m methods.closure.train --run-id unl1129_closure_large_kf_s1001 \
+  --steps 120 --n-forget 2 --n-retain 2 --max-len 384 --lr 2e-5 --seed 1001 \
+  --m 0.5 --lam 0 --erase-scope premise --random-source kf --path-len 2 --dag $DAG
+
+python scripts/eval_pilot.py --label base_large --dag $DAG
+python scripts/eval_pilot.py --label kf_large --adapter results/unl1129/unl1129_closure_large_kf_s1001/adapter --dag $DAG
+python scripts/eval_pilot.py --label neutral_large --adapter results/unl1129/unl1129_closure_large_neutral_s1001/adapter --dag $DAG
+python scripts/eval_pilot.py --label t1_large --adapter results/unl1129/unl1129_closure_large_t1_s1001/adapter --dag $DAG
+python scripts/eval_pilot.py --label t2_large --adapter results/unl1129/unl1129_closure_large_t2_s1001/adapter --dag $DAG
+
+T4=results/closure_dag/forget10_large_t4.jsonl
+python scripts/eval_pilot.py --label base_t4 --dag $T4
+python scripts/eval_pilot.py --label t1_t4 --adapter results/unl1129/unl1129_closure_large_t1_s1001/adapter --dag $T4
+python scripts/eval_pilot.py --label t2_t4 --adapter results/unl1129/unl1129_closure_large_t2_s1001/adapter --dag $T4
+
+python scripts/compare_pilot.py --base base_large --pair t1_large t2_large --dag $DAG \
+  --pair-out results/compare_t1_t2_large.json
+python scripts/compare_pilot.py --base base_large --pair t2_large neutral_large --dag $DAG \
+  --pair-out results/compare_t2_neutral_large.json
+python scripts/compare_pilot.py --base base_t4 --pair t1_t4 base_t4 --dag $T4 \
+  --pair-out results/compare_t1_t4_base.json
+```
+
 

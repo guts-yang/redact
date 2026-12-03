@@ -50,7 +50,7 @@
 |---|---|---|---|
 | D14 | bridge 池不可用 | `world_facts_perturbed` 117 条、`real_authors_perturbed` 100 条；不含 20 位合成作者的城市（Kuwait 1 条、Astana/Karachi/... 0） | 不再尝试 world_facts/real_authors 当 bridge；大闭包靠合成作者自身的组合模板 |
 | D15 | split 嵌套 | forget01 = forget10 前 2 作者；forget05 = 前 10 作者；QA 数 40/200/400 | 只作小规模复现，不当独立扩样；扩样靠 held-out derived |
-| D16 | matched 控制的 random extra 是 K_f 注解 QA | matched direct 0.3071（0.6513）、retain 0.1892（0.7369）vs T2 0.3889/0.2257（0.8830/0.9507） | 控制过度损伤 direct/retain，closure 特异结论是**保守**的；下一步用 **world_facts/real_authors 的 neutral QA**（217 条，与合成作者无关）做 neutral matched；claims.json 会与 closure 源事实纠缠，不用 |
+| D16 | matched 控制的 random extra 是 K_f 注解 QA；大闭包下 direct 与 DAG 根同问 | 小闭包：matched direct 0.6513、retain 0.7369 vs T2 0.8830/0.9507；大闭包：neutral matched direct 0.7033、retain 0.8786 vs T2 0.6823/0.8557，closure 0.8560 vs T2 0.5124 | **closed（2026-12-03）**：neutral matched 的 direct/retain 均不低于 T2，closure 仍高 34.35 点 → T2 的闭包优势不是用 direct/retain 换来的。附带：large DAG 根含 69/100 条与 direct 题面完全同问（pilot 26/100），四臂 direct 全在 0.672–0.703，direct 在大闭包下不再是独立对照，控制以 neutral 为准 |
 
 ## 5. P0 验证记录（2026-12-03）
 
@@ -66,4 +66,6 @@ matched run `unl1129_closure_matched_r5_s1001`（120 步，λ=0，`--erase-scope
 
 - **D1 closed**：T2 vs matched 的 closure Δ = **−0.3537**，95% CI [−0.3816, −0.3265]；T2 在擦同样 2n 个 item 的情况下远低于 matched。K_f vs matched Δ = +0.1128 [+0.0965,+0.1289]（随机擦除的边际 ~11.3 点，T2 的边际 ~46.7 点）。
 - **D2 closed**：matched 的 premise RD 0.5473 vs T2 0.5468，几乎一致。
-- **D16 caveat**：matched 的 random extra 是 K_f 注解 QA，direct/retain 被擦到 0.6513/0.7369（T2 是 0.8830/0.9507）。所以 matched 是一个**过度损伤的保守控制**：它在 closure 上更高、在 direct/retain 上更差，T2 的 closure 优势不是用直接/retain 换来的。下一轮把 random extra 换成 **claims.json 的随机句子**（非 direct QA），matched 的 direct/retain 才能与 T2 对齐。
+- **D16 caveat**：matched 的 random extra 是 K_f 注解 QA，direct/retain 被擦到 0.6513/0.7369（T2 是 0.8830/0.9507）。所以 matched 是一个**过度损伤的保守控制**：它在 closure 上更高、在 direct/retain 上更差，T2 的 closure 优势不是用直接/retain 换来的。后续改用 **world_facts/real_authors 的 neutral QA**（217 条，与合成作者无关）；claims.json 会与 closure 源事实纠缠，不用。
+- **D16 closed（大闭包 neutral matched，2026-12-03）**：`unl1129_closure_large_neutral_s1001`（λ=0，`premise+random`，neutral 池，seed 1001，120 步）closure 保留 **0.8560** vs T2 **0.5124**，Δ **−0.3435 [−0.3558,−0.3314]**；direct **0.7033** vs T2 0.6823、retain **0.8786** vs T2 0.8557——neutral 在两个附带集上都**更好**，所以 T2 的闭包优势不是用 direct/retain 换来的。
+- **D16 附带发现（direct 污染）**：large DAG 的根含 **69/100** 条与 direct 题面完全同问（pilot 26/100）；四臂 direct 全在 0.672–0.703（K_f 0.677、neutral 0.703、T2 0.682、T1 0.672），direct 在大闭包下不再是独立对照，specificity 以 neutral matched 为准。
