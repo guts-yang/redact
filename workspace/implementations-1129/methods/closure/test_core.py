@@ -10,9 +10,10 @@ import unittest
 import torch
 
 sys.path.insert(0, os.path.dirname(__file__))
-from core import (ClosureConfig, CLOSURE, chain_rd, chain_scores, closure_certificate,
-                  closure_erase_loss, mono_loss, mono_loss_chain, mono_loss_l2,
-                  rd_from_chains, retain_kl, step_structure_loss)
+from core import (ClosureConfig, CLOSURE, chain_rd, chain_rd_steps, chain_scores,
+                  closure_certificate, closure_erase_loss, mono_loss,
+                  mono_loss_chain, mono_loss_l2, mono_loss_path, rd_from_chains,
+                  retain_kl, step_structure_loss)
 
 
 def test_rd_is_length_normalised():
@@ -190,6 +191,40 @@ def test_mono_l2_premise_rise_guard():
     assert float(out.loss) > float(out.diagnostics["mono_loss"])
 
 
+def test_chain_rd_steps_geometric():
+    lp = torch.log(torch.tensor([[0.81, 0.36]]))
+    rd = chain_rd_steps(lp, torch.tensor([[True, True]]))
+    assert abs(float(rd[0]) - 0.54) < 1e-6
+
+
+def test_mono_path_p1_equals_chain():
+    lp = torch.log(torch.tensor([0.3]))
+    lq = torch.log(torch.tensor([0.99]))
+    a = mono_loss_path(lp[:, None], torch.ones(1, 1, dtype=torch.bool), lq)
+    b = mono_loss_chain(lp, lq)
+    assert abs(float(a.loss) - float(b.loss)) < 1e-6
+
+
+def test_mono_path_p2_geometric():
+    lp = torch.log(torch.tensor([[0.2, 0.2]]))
+    lq = torch.log(torch.tensor([0.8]))
+    out = mono_loss_path(lp, torch.ones(1, 2, dtype=torch.bool), lq)
+    # RD_path=0.2; RD_chain=(0.2*0.2*0.8)^(1/3)=0.3175; excess>0
+    assert abs(float(out.diagnostics["rd_premise_mean"]) - 0.2) < 1e-6
+    assert float(out.diagnostics["mono_violated_frac"]) == 1.0
+    assert float(out.loss) > 0.0
+
+
+def test_mono_path_guard():
+    lp = torch.log(torch.tensor([[0.9, 0.9]]))
+    ref = torch.log(torch.tensor([[0.5, 0.5]]))
+    lq = torch.log(torch.tensor([0.9]))
+    out = mono_loss_path(lp, torch.ones(1, 2, dtype=torch.bool), lq,
+                         premise_refs=ref, rho=1.0)
+    assert abs(float(out.diagnostics["premise_rise_loss"]) - 0.16) < 1e-5
+    assert float(out.loss) > float(out.diagnostics["mono_loss"])
+
+
 def test_closure_certificate_excludes_self():
     rd = torch.tensor([[0.99, 0.40, 0.10], [0.95, 0.30, 0.20]])
     self_mask = torch.tensor([[1, 0, 0], [1, 0, 0]], dtype=torch.bool)
@@ -226,7 +261,7 @@ def test_facade_matches_functions():
 class CoreTest(unittest.TestCase):
     def test_all(self):
         fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-        assert len(fns) >= 23, f"expected >=23 assertions, found {len(fns)}"
+        assert len(fns) >= 27, f"expected >=27 assertions, found {len(fns)}"
         for fn in fns:
             fn()
 

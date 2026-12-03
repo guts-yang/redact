@@ -122,7 +122,9 @@ def run(cfg: RunConfig, compute_loss: Callable[[Context], Any],
     for step in range(cfg.steps):
         f_rows = data.sample_rows(paths.FORGET_FILE, cfg.n_forget, cfg.seed + step,
                                   paths.TASK_ID)
-        r_rows = data.sample_rows(paths.RETAIN_FILE, cfg.n_retain, cfg.seed + step, None)
+        r_rows = data.sample_rows(
+            cfg.extra.get("retain_file") or paths.RETAIN_FILE,
+            cfg.n_retain, cfg.seed + step, None)
         ctx.forget_rows, ctx.retain_rows, ctx.step = f_rows, r_rows, step
 
         out = compute_loss(ctx)

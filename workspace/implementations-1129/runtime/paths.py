@@ -21,6 +21,13 @@ TARGET_MODEL = Path(env("TARGET_MODEL", str(MODELS / "sangyon" / "LRM-target")))
 FORGET_FILE = Path(env("FORGET_FILE", str(DATA / "forget10.json")))
 RETAIN_FILE = Path(env("RETAIN_FILE", str(DATA / "retain10.json")))
 DAG_FILE = Path(env("DAG_FILE", str(PKG_ROOT / "results" / "closure_dag" / "forget10.jsonl")))
+DAG_LARGE_TRAIN = Path(env("DAG_LARGE_TRAIN",
+                           str(PKG_ROOT / "results" / "closure_dag" / "forget10_large_train.jsonl")))
+DAG_LARGE_T4 = Path(env("DAG_LARGE_T4",
+                        str(PKG_ROOT / "results" / "closure_dag" / "forget10_large_t4.jsonl")))
+RETAIN50 = Path(env("RETAIN50", str(DATA / "retain50.json")))
+WORLD_FACTS = Path(env("WORLD_FACTS", str(DATA / "world_facts_perturbed.json")))
+REAL_AUTHORS = Path(env("REAL_AUTHORS", str(DATA / "real_authors_perturbed.json")))
 CLAIMS_FILE = Path(env("CLAIMS_FILE", str(REDACT_ROOT / "knowledge_banks/forget10/claims.json")))
 AUTHORS_FILE = Path(env("AUTHORS_FILE", str(REDACT_ROOT / "config/authors/forget10.json")))
 

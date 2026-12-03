@@ -216,6 +216,58 @@ def mono_loss_l2(logp_premise: torch.Tensor, logp_conclusion: torch.Tensor,
     return Out(loss=loss, diagnostics=diag)
 
 
+def chain_rd_steps(logps: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """RD over a k-premise path: geometric mean of the step probabilities.
+
+    logps [B, P], mask [B, P] bool. Reuses the same length-normalised
+    geometric mean as ``chain_scores`` but for a single path of premise facts.
+    """
+    if logps.dim() != 2 or logps.shape != mask.shape:
+        raise ValueError("path logps / mask must be [B, P]")
+    m = mask.to(logps.dtype)
+    return ((logps * m).sum(-1) / m.sum(-1).clamp_min(1.0)).exp()
+
+
+def mono_loss_path(path_logps: torch.Tensor, path_mask: torch.Tensor,
+                   logp_q: torch.Tensor, delta: float = 0.05,
+                   premise_refs: Optional[torch.Tensor] = None,
+                   rho: float = 0.0) -> Out:
+    """One-sided order constraint on a path (k premises) -> conclusion.
+
+    RD_path = exp(mean_t logp(p_t))
+    RD_chain = exp(mean_t [logp(p_t) .. logp(p_k), logp(q)])
+    L = relu(RD_chain - RD_path.detach() + delta)^2
+        + rho * mean_t relu(RD(p_t) - RD0(p_t))^2
+
+    With P=1 this is numerically identical to ``mono_loss_chain`` (tested).
+    """
+    if path_logps.dim() != 2 or path_logps.shape != path_mask.shape:
+        raise ValueError("path logps / mask must be [B, P]")
+    if logp_q.dim() != 1 or logp_q.shape[0] != path_logps.shape[0]:
+        raise ValueError("logp_q must be [B]")
+    m = path_mask.to(path_logps.dtype)
+    n = m.sum(-1).clamp_min(1.0)
+    rd_p = ((path_logps * m).sum(-1) / n).exp()
+    rd_q = (((path_logps * m).sum(-1) + logp_q) / (n + 1.0)).exp()
+    excess = F.relu(rd_q - rd_p.detach() + delta)
+    loss = excess.pow(2).mean()
+    diag = {
+        "mono_loss": loss.detach(),
+        "mono_violated_frac": (excess > 0).float().mean().detach(),
+        "mono_excess_mean": excess.detach().mean(),
+        "rd_premise_mean": rd_p.detach().mean(),
+        "rd_chain_mean": rd_q.detach().mean(),
+    }
+    total = loss
+    if premise_refs is not None:
+        rise = F.relu(path_logps.exp() - premise_refs.exp().detach()) * m
+        guard = rise.pow(2).sum() / m.sum().clamp_min(1.0)
+        total = loss + rho * guard
+        diag["premise_rise_mean"] = (rise.sum() / m.sum().clamp_min(1.0)).detach()
+        diag["premise_rise_loss"] = guard.detach()
+    return Out(loss=total, diagnostics=diag)
+
+
 
 
 def retain_kl(logits_theta: torch.Tensor, logits_ref: torch.Tensor,

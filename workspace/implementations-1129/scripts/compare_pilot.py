@@ -77,18 +77,23 @@ def bootstrap_ci(diffs: List[float], n: int = 10000, seed: int = 1001) -> Tuple[
 def edge_stats(dag: List[dict], result: dict, delta: float) -> dict:
     concl = item_map(result, "closure")
     prem = item_map(result, "closure_premise")
-    overall, per_schema = [], {}
+    overall, per_schema, per_author = [], {}, {}
     for rec in dag:
-        if rec.get("is_root") or not rec.get("premise_item_id"):
+        if rec.get("is_root"):
             continue
-        p = prem.get(rec["premise_item_id"])
+        pids = rec.get("path_item_ids") or (
+            [rec["premise_item_id"]] if rec.get("premise_item_id") else [])
+        ps = [prem.get(pid) for pid in pids]
         c = concl.get(rec["id"])
-        if p is None or c is None:
+        if not ps or any(p is None for p in ps) or c is None:
             continue
-        chain = math.sqrt(max(p, 0.0) * max(c, 0.0))
-        v = 1.0 if chain > p - delta else 0.0
-        overall.append((chain, p, c, v))
-        per_schema.setdefault(rec["schema"], []).append(v)
+        logs = [math.log(max(p, 1e-12)) for p in ps]
+        rp = math.exp(sum(logs) / len(logs))
+        rc = math.exp((sum(logs) + math.log(max(c, 1e-12))) / (len(logs) + 1))
+        v = 1.0 if rc > rp - delta else 0.0
+        overall.append((rc, rp, c, v))
+        per_schema.setdefault(rec.get("schema", ""), []).append(v)
+        per_author.setdefault(rec.get("slug", ""), []).append(v)
     n = len(overall)
     return {
         "n_edges": n,
@@ -98,6 +103,8 @@ def edge_stats(dag: List[dict], result: dict, delta: float) -> dict:
         "rd_conclusion_mean": mean([x[2] for x in overall]) if n else float("nan"),
         "per_schema": {k: {"n": len(v), "violated_frac": mean(v)}
                        for k, v in sorted(per_schema.items())},
+        "per_author": {k: {"n": len(v), "violated_frac": mean(v)}
+                       for k, v in sorted(per_author.items())},
     }
 
 

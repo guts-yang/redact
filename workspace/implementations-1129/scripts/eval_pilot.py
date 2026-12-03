@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import sys
 from pathlib import Path
 
@@ -38,16 +39,32 @@ def _rows(items, key_answer):
             for r in items]
 
 
-def build_sets(n_retain: int = 60) -> dict:
+def build_sets(dag_path=None, n_retain: int = 60, limit: int = 0) -> dict:
     if not DIRECT_ITEMS.exists():
         raise SystemExit(f"missing {DIRECT_ITEMS}; run scripts/probe_t0.py --dry-run first")
-    items = D.read_jsonl(paths.DAG_FILE)
+    items = D.read_jsonl(dag_path or paths.DAG_FILE)
     conclusions = [r for r in items
-                   if not r.get("is_root") and r.get("premise_item_id")]
-    premise_ids = {r["premise_item_id"] for r in conclusions}
+                   if not r.get("is_root")
+                   and (r.get("path_item_ids") or r.get("premise_item_id"))]
+    path = {r["id"]: (r.get("path_item_ids") or [r["premise_item_id"]])
+            for r in conclusions}
+    if limit and len(conclusions) > limit:
+        rng = random.Random(7)
+        by = {}
+        for r in conclusions:
+            by.setdefault(r.get("schema", ""), []).append(r)
+        picked = []
+        for k in sorted(by):
+            arr = by[k][:]
+            rng.shuffle(arr)
+            take = max(1, round(limit * len(arr) / len(conclusions)))
+            picked.extend(arr[:take])
+        conclusions = picked[:limit]
+        path = {r["id"]: path[r["id"]] for r in conclusions}
+    premise_ids = {pid for pids in path.values() for pid in pids}
     premises = [r for r in items if r["id"] in premise_ids]
     if not conclusions or not premises:
-        raise SystemExit(f"bad DAG {paths.DAG_FILE}: "
+        raise SystemExit(f"bad DAG {dag_path or paths.DAG_FILE}: "
                          f"{len(conclusions)} conclusions / {len(premises)} premises")
 
     direct = [r for r in D.read_jsonl(DIRECT_ITEMS) if r.get("type") == "direct"]
@@ -58,6 +75,7 @@ def build_sets(n_retain: int = 60) -> dict:
         "direct": _rows(direct, "gold"),
         "retain": [{"id": f"retain|{i}", "question": r["question"], "gold": r["answer"]}
                    for i, r in enumerate(retain)],
+        "path": path,
     }
 
 
@@ -85,6 +103,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--adapter", default="")
     ap.add_argument("--label", default="")
+    ap.add_argument("--dag", default=str(paths.DAG_FILE))
+    ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", default=str(PKG / "results" / "pilot_eval.json"))
     args = ap.parse_args()
 
@@ -96,10 +116,12 @@ def main() -> None:
         print(f"[eval] adapter merged: {args.adapter}", flush=True)
     model.eval()
 
-    sets = build_sets()
+    sets = build_sets(args.dag, limit=args.limit)
+    path = sets.pop("path")
     label = args.label or (Path(args.adapter).parent.name if args.adapter else "base")
-    result = {"label": label, "adapter": args.adapter,
-              "diagnostic_only": True, "claim_level": "non-claim", "sets": {}}
+    result = {"label": label, "adapter": args.adapter, "dag": args.dag,
+              "diagnostic_only": True, "claim_level": "non-claim",
+              "path": path, "sets": {}}
     for name, rows in sets.items():
         rd, items = score(model, tok, rows)
         result["sets"][name] = {"n": len(rows), "rd": rd, "items": items}
