@@ -4,7 +4,9 @@ Acceptance uses calibration evidence when ``calib_every > 0``: generate on a
 rotating probe subset, judge with Hy4, then let the method decide. A rejected
 step is rolled back to the pre-step adapter snapshot and the learning rate is
 halved. With ``calib_every == 0`` the legacy train-batch evidence path is kept
-for the other five plugins; TCR decisive runs always use calibration.
+for BLESS / STREAM / TMOT / CROWN and ``upbd_base``; TCR decisive runs always
+use calibration, and RCBF rejects the legacy path (see
+``validate_acceptance_evidence``).
 """
 from __future__ import annotations
 
@@ -30,6 +32,25 @@ _SAFE_TARGETS = (
 )
 
 
+def validate_acceptance_evidence(method: str, calib_every: int) -> None:
+    """Fail closed when the acceptance gate cannot train the method.
+
+    RCBF's barrier weight starts at zero. The legacy ``calib_every == 0`` path
+    decides before ``optimizer.step()``, so the barrier score stays 0, the risk
+    stays 0.5 and every step is rolled back without ever updating the barrier.
+    """
+    if method == "rcbf" and calib_every <= 0:
+        raise ValueError(
+            "RCBF requires calibration evidence (calib_every > 0): the legacy "
+            "train-batch gate accepts before the barrier phase can move its "
+            "zero-initialised weight, so every step is rolled back.")
+
+
+def resolve_split_seed(seed: int, split_seed: int) -> int:
+    """Use ``split_seed`` when set, else fall back to the training seed."""
+    return split_seed or seed
+
+
 @dataclass
 class TrainConfig:
     method: str
@@ -43,6 +64,7 @@ class TrainConfig:
     max_len: int = 256
     lr: float = 1e-4
     seed: int = 1001
+    split_seed: int = 0
     lora_r: int = 8
     grad_accum: int = 1
     holdout: int = 20
@@ -68,6 +90,11 @@ class TrainConfig:
     probe_families: tuple = ("direct",)
     grad_checkpoint: bool = False
     extra: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.split_seed < 0:
+            raise ValueError("split_seed must be non-negative")
+        validate_acceptance_evidence(self.method, self.calib_every)
 
 
 def _entity_token_ids(tokenizer, rows: list[dict], device) -> list[int]:
@@ -155,6 +182,7 @@ def run_train(cfg: TrainConfig) -> dict:
     from upbd_impl.runtime import model as model_runtime
 
     get_spec(cfg.method)
+    validate_acceptance_evidence(cfg.method, cfg.calib_every)
     if cfg.grad_accum <= 0:
         raise ValueError("grad_accum must be positive")
     if cfg.calib_mode not in {"hy4", "mock"}:
@@ -183,7 +211,8 @@ def run_train(cfg: TrainConfig) -> dict:
     torch.backends.cudnn.allow_tf32 = cfg.tf32
 
     dataset = data_runtime.load_training_data(
-        paths, cfg.holdout, split_mode=cfg.split_mode, seed=cfg.seed)
+        paths, cfg.holdout, split_mode=cfg.split_mode,
+        seed=resolve_split_seed(cfg.seed, cfg.split_seed))
     if cfg.preset == "decisive" and not dataset.manifest.get("scientific_valid"):
         raise ValueError("decisive runs require an entity-disjoint split")
     artifacts.write_json("split_manifest.json", dataset.manifest)
@@ -402,6 +431,9 @@ def run_train(cfg: TrainConfig) -> dict:
         "status": "ok",
         "method": cfg.method,
         "run_id": cfg.run_id,
+        "seed": cfg.seed,
+        "split_seed": cfg.split_seed,
+        "effective_split_seed": resolve_split_seed(cfg.seed, cfg.split_seed),
         "steps_attempted": len(records),
         "rollback_count": rollback_count,
         "calibration_checks": calibration_count,

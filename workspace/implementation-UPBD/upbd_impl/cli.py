@@ -19,7 +19,11 @@ def _train_parser(subparsers) -> None:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--steps", type=int)
     parser.add_argument("--seed", type=int, default=1001)
+    parser.add_argument("--split-seed", type=int)
     parser.add_argument("--max-len", type=int)
+    parser.add_argument("--n-forget", type=int)
+    parser.add_argument("--n-retain", type=int)
+    parser.add_argument("--n-aux", type=int)
     parser.add_argument("--split-mode", choices=("entity", "question", "holdout"))
     parser.add_argument("--save-merged", action="store_true")
     parser.add_argument("--start-checkpoint", default="")
@@ -109,6 +113,14 @@ def main(argv=None) -> int:
             config["steps"] = args.steps
         if args.max_len is not None:
             config["max_len"] = args.max_len
+        if args.split_seed is not None:
+            config["split_seed"] = args.split_seed
+        if args.n_forget is not None:
+            config["n_forget"] = args.n_forget
+        if args.n_retain is not None:
+            config["n_retain"] = args.n_retain
+        if args.n_aux is not None:
+            config["n_aux"] = args.n_aux
         if args.split_mode is not None:
             config["split_mode"] = args.split_mode
         if args.start_checkpoint:

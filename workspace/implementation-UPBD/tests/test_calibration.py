@@ -89,6 +89,27 @@ class CalibrationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             CalibrationConfig(mode="api")
 
+    def test_rcbf_requires_calibration(self):
+        from upbd_impl.runtime.trainer import TrainConfig
+
+        with self.assertRaises(ValueError):
+            TrainConfig(method="rcbf", run_id="x", calib_every=0)
+        TrainConfig(method="rcbf", run_id="x", calib_every=25)
+        TrainConfig(method="upbd_base", run_id="x", calib_every=0)
+
+    def test_split_seed_defaults_and_validation(self):
+        from upbd_impl.runtime.trainer import TrainConfig, resolve_split_seed
+
+        self.assertEqual(resolve_split_seed(2002, 0), 2002)
+        self.assertEqual(resolve_split_seed(2002, 1001), 1001)
+        cfg = TrainConfig(method="rcbf", run_id="x", seed=2002, calib_every=25)
+        self.assertEqual(cfg.split_seed, 0)
+        cfg = TrainConfig(method="rcbf", run_id="x", seed=2002,
+                          split_seed=1001, calib_every=25)
+        self.assertEqual(cfg.split_seed, 1001)
+        with self.assertRaises(ValueError):
+            TrainConfig(method="rcbf", run_id="x", calib_every=25, split_seed=-1)
+
     def test_pool_builder_supports_question_mode(self):
         from types import SimpleNamespace
 
