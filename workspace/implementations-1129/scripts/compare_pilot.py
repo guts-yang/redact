@@ -19,6 +19,7 @@ import argparse
 import json
 import math
 import random
+import re
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -114,6 +115,29 @@ def summary_diag(path: Path) -> dict:
     return out
 
 
+def mono_activity(log_path: Path) -> dict:
+    """Count steps where the mono term was non-zero.
+
+    The training summary only keeps the final batch's violation fraction, which
+    is a 3-edge sample and can be 0 by chance. The per-step log is the reliable
+    evidence that the constraint actually fired.
+    """
+    if not log_path.exists():
+        return {}
+    vals = []
+    for line in log_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        m = re.search(r"mono=([0-9.eE+-]+)", line)
+        if m:
+            try:
+                vals.append(float(m.group(1)))
+            except ValueError:
+                pass
+    return {"n_steps_logged": len(vals),
+            "steps_with_mono": sum(1 for v in vals if v > 0),
+            "mono_mean": mean(vals) if vals else float("nan"),
+            "mono_max": max(vals) if vals else float("nan")}
+
+
 def set_summary(result: dict, base: dict) -> Dict[str, dict]:
     out = {}
     for name in ["closure", "closure_premise", "direct", "retain"]:
@@ -156,6 +180,7 @@ def main() -> None:
         RESULTS / "unl1129" / "unl1129_closure_t2_r3_s1001" / "train_summary.json"))
     ap.add_argument("--t1-summary", default=str(
         RESULTS / "unl1129" / "unl1129_closure_t1_r3_s1001" / "train_summary.json"))
+    ap.add_argument("--t1-log", default=str(RESULTS / "logs" / "t1_train.log"))
     ap.add_argument("--out", default=str(RESULTS / "pilot_compare.json"))
     args = ap.parse_args()
 
@@ -221,7 +246,8 @@ def main() -> None:
     t1 = ev[args.t1]
     doc["t1"] = {"sets": set_summary(t1, base),
                  "edges": edge_stats(dag, t1, args.delta),
-                 "diag": summary_diag(Path(args.t1_summary))}
+                 "diag": summary_diag(Path(args.t1_summary)),
+                 "mono_activity": mono_activity(Path(args.t1_log))}
     print_sets("t1", doc["t1"]["sets"])
     print_edges("t1", doc["t1"]["edges"])
 
@@ -243,13 +269,19 @@ def main() -> None:
           f"delta={d_mean:+.4f} 95%CI=[{lo:+.4f},{hi:+.4f}]")
 
     diag1 = doc["t1"]["diag"]
+    act = doc["t1"]["mono_activity"]
     mono_v = diag1.get("mono_violated_frac")
     rise = diag1.get("premise_rise_mean")
-    mono_active = bool(mono_v is not None and mono_v > 0.0
-                       and (rise is None or rise < 0.01))
-    doc["gates"]["G4_mono_active"] = {"mono_violated_frac": mono_v,
-                                      "premise_rise_mean": rise,
-                                      "pass": mono_active}
+    fired = (act.get("steps_with_mono", 0) > 0) or (mono_v is not None and mono_v > 0.0)
+    premise_ok = rise is None or rise < 0.01
+    mono_active = bool(fired and premise_ok)
+    doc["gates"]["G4_mono_active"] = {
+        "steps_with_mono": act.get("steps_with_mono"),
+        "n_steps_logged": act.get("n_steps_logged"),
+        "mono_violated_frac_final": mono_v,
+        "premise_rise_mean": rise,
+        "pass": mono_active,
+    }
 
     if not gate_t2:
         verdict = "NOT_INSTALLED"
@@ -262,7 +294,8 @@ def main() -> None:
         if mono_active:
             verdict = "SUPPORTED"
             reason = ("T2 selective; closure(T1) < closure(T2); mono active "
-                      f"(violated={mono_v:.3f}, rise={rise})")
+                      f"(fired on {act.get('steps_with_mono')} steps, "
+                      f"final violated={mono_v}, rise={rise})")
         else:
             verdict = "NOT_INSTALLED"
             reason = "closure lower but mono inactive/undiagnosed; not a mechanism test"
@@ -270,7 +303,9 @@ def main() -> None:
         if mono_active:
             verdict = "REFUTED"
             reason = ("T2 selective; mono active "
-                      f"(violated={mono_v:.3f}, rise={rise}) but closure(T1) >= closure(T2)")
+                      f"(fired on {act.get('steps_with_mono')} steps, "
+                      f"final violated={mono_v}, rise={rise}) "
+                      "but closure(T1) >= closure(T2)")
         else:
             verdict = "NOT_INSTALLED"
             reason = "mono inactive; the order constraint was not installed"
