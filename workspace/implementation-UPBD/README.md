@@ -142,7 +142,7 @@ MU 只在三份 MU CSV 都存在时计算。
 | representation | 激活在敏感子空间上的能量惩罚；对末维等于 hidden 的张量做梯度投影 | 去掉后 alias/composition 风险上升 |
 | parameter | 按模块相对累计更新能量 `Σ_j w_j‖Δ_j‖²/‖W_j‖² ≤ τ_p` | 去掉后高敏模块能量越界且泄漏回升 |
 
-- 接受只在 calibration 证据上进行；`calib_every=0` 的旧路径仅保留给其余五个插件。
+- 接受只在 calibration 证据上进行；`calib_every=0` 的旧路径仅保留给 `BLESS` / `STREAM` / `TMOT` / `CROWN` 与 `upbd_base`。RCBF 会在配置层拒绝旧路径（屏障权重从零初值出发，旧路径在 `opt.step()` 前判定，会把每一步都回滚）。
 - 拒绝 = 恢复 step 前 LoRA 快照 + lr 减半（下限 1e-6）。
 - `certificate.json` 记录 `worst/mean probe risk`、`coverage`、`rho_proj`、`energy_ratio_max`、
   accept/rollback 计数、`epsilon`、`evidence_mode`、`scientific_valid`。
@@ -170,15 +170,16 @@ MU 只在三份 MU CSV 都存在时计算。
 
 ## 7. 已实际执行的验证
 
-截至本次实现（CPU，`CUDA_VISIBLE_DEVICES=""`）：
+截至 2026-12-03（CPU 回归 + GPU 候选验证）：
 
 - `scripts/selftest.py`：base + 六方法 **7/7 PASS**。
 - 方法包 `test_core.py`：**29 项 PASS**（TCR 能量预算/ablate/证书/ε 门，RCBF 精度对齐等）。
-- `tests/`：**61 项 PASS**（边界数学、探针族、校准聚合、门控、dry-run、ledger、隔离与产物）。
+- `tests/`：**62 项 PASS**（边界数学、探针族、校准聚合、门控、dry-run、ledger、隔离与产物；含 RCBF 配置门）。
 - `python -m compileall`、`cli list`、smoke/decisive dry-run、`run_experiments.py --dry-run`、
   `check_env.py --cpu --check-inputs`：通过。
-- **GPU 训练与 Hy4 判分**：TCR 全矩阵见 `experiments/validation_report.md`；RCBF/BLESS
-  的首轮候选验证见仓库 `docs/CANDIDATE_RUNS.md`（单 seed、诊断性质）。
+- **GPU 训练与 Hy4 判分**：TCR 全矩阵见 `experiments/validation_report.md`；RCBF/BLESS 的
+  首轮候选验证与 2026-12-03 的 seed 2002 / 同种子对照 / BLESS K=50/200 drops / 别名压力
+  见仓库 `docs/CANDIDATE_RUNS.md`（单 seed 或两 seed、诊断性质，不排名）。
 - **未验证**：STREAM / CROWN（缺 `REQUESTS_JSON` 请求规范）、TMOT（`reference_hidden`
   需与动态 batch 同形）。未跑不等于被证伪。
 
@@ -190,3 +191,6 @@ MU 只在三份 MU CSV 都存在时计算。
 4. 探针族只有 deterministic 四族（direct/decoding/alias/composition）；真 paraphrase、multi-hop 未实现。
 5. 实体映射是启发式；未通过校验或未人工定稿前，decisive 数字无效。
 6. 所有结论固定 `claim_level: non-claim`，不声称遗忘有效性或参数级擦除。
+7. 2026-12-03 的新 run 使用 `envs/r-tofu-ga`（torch 2.5.1+cu121 / transformers 4.43.0）；2026-12-01 的
+   s1001 使用系统 Python（torch 2.6.0+cu124 / transformers 4.48.2）。H20 的 bf16 `libcublasLt` SIGFPE
+   通过把该环境的 `nvidia-cublas-cu12` 升到 12.4.5.8 修复；跨环境的数字不作严格比较。
