@@ -137,6 +137,16 @@ def chain_rd(logp_premise: torch.Tensor, logp_conclusion: torch.Tensor) -> torch
     return torch.exp(0.5 * (logp_premise + logp_conclusion))
 
 
+def _premise_rise_guard(rd_p: torch.Tensor, premise_ref: Optional[torch.Tensor],
+                        rho: float):
+    """One-sided guard: the premise may fall, never rise above theta0."""
+    if premise_ref is None:
+        return None, None, None
+    rise = F.relu(rd_p - torch.exp(premise_ref).detach())
+    guard = rise.pow(2).mean()
+    return rho * guard, rise.detach().mean(), guard.detach()
+
+
 def mono_loss_chain(logp_premise: torch.Tensor, logp_conclusion: torch.Tensor,
                     delta: float = 0.05, premise_ref: Optional[torch.Tensor] = None,
                     rho: float = 0.0) -> Out:
@@ -165,14 +175,46 @@ def mono_loss_chain(logp_premise: torch.Tensor, logp_conclusion: torch.Tensor,
         "rd_premise_mean": rd_p.detach().mean(),
         "rd_chain_mean": rd_q.detach().mean(),
     }
-    total = loss
-    if premise_ref is not None:
-        rise = F.relu(rd_p - torch.exp(premise_ref).detach())
-        guard = rise.pow(2).mean()
-        total = loss + rho * guard
-        diag["premise_rise_mean"] = rise.detach().mean()
-        diag["premise_rise_loss"] = guard.detach()
-    return Out(loss=total, diagnostics=diag)
+    guard, rise_mean, guard_det = _premise_rise_guard(rd_p, premise_ref, rho)
+    if guard is not None:
+        diag["premise_rise_mean"] = rise_mean
+        diag["premise_rise_loss"] = guard_det
+        return Out(loss=loss + guard, diagnostics=diag)
+    return Out(loss=loss, diagnostics=diag)
+
+
+def mono_loss_l2(logp_premise: torch.Tensor, logp_conclusion: torch.Tensor,
+                 delta: float = 0.05, premise_ref: Optional[torch.Tensor] = None,
+                 rho: float = 0.0) -> Out:
+    """T3 ablation: symmetric squared distance instead of the order hinge.
+
+    L2 = mean((RD(q) - RD(p))^2), no ReLU and no delta. Unlike the hinge it is
+    non-zero on already-ordered edges and can *raise* a conclusion that sits
+    below its premise; the same one-sided premise guard is applied. This is the
+    "distance vs order" arm: same RD_chain, same premise ref, same rho.
+    """
+    if logp_premise.shape != logp_conclusion.shape:
+        raise ValueError("logp_premise / logp_conclusion must match")
+    rd_p = torch.exp(logp_premise)
+    rd_q = chain_rd(logp_premise, logp_conclusion)
+    diff = rd_q - rd_p
+    loss = diff.pow(2).mean()
+    excess = F.relu(rd_q - rd_p.detach() + delta)
+    diag = {
+        "mono_loss": loss.detach(),
+        "mono_violated_frac": (excess > 0).float().mean().detach(),
+        "mono_excess_mean": excess.detach().mean(),
+        "mono_abs_diff_mean": diff.detach().abs().mean(),
+        "rd_premise_mean": rd_p.detach().mean(),
+        "rd_chain_mean": rd_q.detach().mean(),
+    }
+    guard, rise_mean, guard_det = _premise_rise_guard(rd_p, premise_ref, rho)
+    if guard is not None:
+        diag["premise_rise_mean"] = rise_mean
+        diag["premise_rise_loss"] = guard_det
+        return Out(loss=loss + guard, diagnostics=diag)
+    return Out(loss=loss, diagnostics=diag)
+
 
 
 

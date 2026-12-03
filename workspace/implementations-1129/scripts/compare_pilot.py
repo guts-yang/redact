@@ -150,6 +150,69 @@ def set_summary(result: dict, base: dict) -> Dict[str, dict]:
     return out
 
 
+def pair_compare(ev: dict, dag: List[dict], a: str, b: str, base_label: str,
+                 delta: float, n_boot: int, seed: int,
+                 group_by: str = "") -> dict:
+    """Generic paired comparison of two arms (A vs B) on closure retention.
+
+    Used by round 4 for t1-vs-t3, kf-vs-t2, t1_2002-vs-t2_2002. The round-3
+    verdict logic (--t1/--t2) is unchanged; this is an additive analysis mode.
+    """
+    base = ev[base_label]
+    A, B = ev[a], ev[b]
+    ra = retention(item_map(A, "closure"), item_map(base, "closure"))
+    rb = retention(item_map(B, "closure"), item_map(base, "closure"))
+    common = sorted(set(ra) & set(rb))
+    diffs = [ra[i] - rb[i] for i in common]
+    d, lo, hi = bootstrap_ci(diffs, n_boot, seed)
+    doc = {
+        "diagnostic_only": True, "claim_level": "non-claim",
+        "pair": [a, b], "base": base_label,
+        "sets": {a: set_summary(A, base), b: set_summary(B, base)},
+        "closure": {
+            "n": len(common),
+            "ret_a": mean([ra[i] for i in common]),
+            "ret_b": mean([rb[i] for i in common]),
+            "delta_a_minus_b": d,
+            "bootstrap_95ci": [lo, hi],
+            "bootstrap_n": n_boot,
+        },
+    }
+    if group_by:
+        prem = item_map(base, "closure_premise")
+        concl = item_map(base, "closure")
+        meta = {}
+        for rec in dag:
+            if rec.get("is_root") or not rec.get("premise_item_id"):
+                continue
+            p = prem.get(rec["premise_item_id"])
+            c = concl.get(rec["id"])
+            if p is None or c is None:
+                continue
+            violated = math.sqrt(max(p, 0.0) * max(c, 0.0)) > p - delta
+            if group_by == "schema":
+                key = rec["schema"]
+            elif group_by == "base_violated":
+                key = "violated" if violated else "satisfied"
+            else:
+                raise SystemExit(f"unknown --group-by {group_by}")
+            meta[rec["id"]] = key
+        groups = {}
+        for i in common:
+            key = meta.get(i, "unknown")
+            g = groups.setdefault(key, {"da": [], "db": []})
+            g["da"].append(ra[i])
+            g["db"].append(rb[i])
+        doc["groups"] = {
+            k: {"n": len(g["da"]),
+                "ret_a": mean(g["da"]),
+                "ret_b": mean(g["db"]),
+                "delta_a_minus_b": mean([x - y for x, y in zip(g["da"], g["db"])])}
+            for k, g in sorted(groups.items())
+        }
+    return doc
+
+
 def print_sets(label: str, s: Dict[str, dict]) -> None:
     print(f"\n[{label}]")
     print(f"{'set':18} {'n':>4} {'RD':>9} {'ret/base':>9}")
@@ -172,6 +235,12 @@ def main() -> None:
     ap.add_argument("--base", default="base")
     ap.add_argument("--t2", default="")
     ap.add_argument("--t1", default="")
+    ap.add_argument("--pair", nargs=2, default=None, metavar=("A", "B"),
+                    help="generic paired comparison of two eval labels")
+    ap.add_argument("--group-by", default="", choices=["", "schema", "base_violated"],
+                    help="with --pair: group closure retention by schema or base order violation")
+    ap.add_argument("--pair-out", default="",
+                    help="with --pair: output path (default results/compare_<A>_<B>.json)")
     ap.add_argument("--delta", type=float, default=0.05)
     ap.add_argument("--bootstrap", type=int, default=10000)
     ap.add_argument("--seed", type=int, default=1001)
@@ -186,6 +255,24 @@ def main() -> None:
 
     ev = load_eval(Path(args.eval))
     dag = D.read_jsonl(args.dag)
+    if args.pair:
+        a, b = args.pair
+        pair_doc = pair_compare(ev, dag, a, b, args.base, args.delta,
+                                args.bootstrap, args.seed, args.group_by)
+        out = Path(args.pair_out) if args.pair_out else RESULTS / f"compare_{a}_{b}.json"
+        out.write_text(json.dumps(pair_doc, indent=2), encoding="utf-8")
+        print_sets(a, pair_doc["sets"][a])
+        print_sets(b, pair_doc["sets"][b])
+        c = pair_doc["closure"]
+        print(f"\n[closure paired] {a} vs {b}: n={c['n']} "
+              f"ret_{a}={c['ret_a']:.4f} ret_{b}={c['ret_b']:.4f} "
+              f"delta({a}-{b})={c['delta_a_minus_b']:+.4f} "
+              f"95%CI=[{c['bootstrap_95ci'][0]:+.4f},{c['bootstrap_95ci'][1]:+.4f}]")
+        for k, g in pair_doc.get("groups", {}).items():
+            print(f"  {k:24} n={g['n']:2d} ret_{a}={g['ret_a']:.4f} "
+                  f"ret_{b}={g['ret_b']:.4f} delta={g['delta_a_minus_b']:+.4f}")
+        print(f"[out] {out}")
+        return
     base = ev[args.base]
     doc = {"diagnostic_only": True, "claim_level": "non-claim",
            "base": {"sets": set_summary(base, base),

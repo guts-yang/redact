@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from runtime import data as D  # noqa: E402
 from runtime import paths, runner  # noqa: E402
 from methods.closure.core import (ClosureConfig, closure_erase_loss,  # noqa: E402
-                                  mono_loss_chain, total_loss)
+                                  mono_loss_chain, mono_loss_l2, total_loss)
 
 
 def setup(ctx, cfg):
@@ -61,6 +61,8 @@ def setup(ctx, cfg):
                                   nu=cfg.extra.get("nu", 0.0),
                                   delta=cfg.extra.get("delta", 0.05)),
         rho=cfg.extra.get("rho", 1.0),
+        mono_form=cfg.extra.get("mono_form", "hinge"),
+        erase_scope=cfg.extra.get("erase_scope", "all"),
         stats={"dag_items": len(items), "roots": len(roots),
                "conclusions": len(conclusions), "authors": len(by_slug)},
     )
@@ -118,10 +120,28 @@ def compute_loss(ctx):
     # The closure target set C_k contains K_f, so the premise items are erased
     # together with the conclusions. The old pilot erased only the closure,
     # which left the premise at its base RD and made the order constraint
-    # vacuous (the one-sided mono alone cannot create a target).
-    erase = closure_erase_loss(logp[:2 * n], ref_logp[:2 * n], ccfg.m)
-    mono = mono_loss_chain(logp_p, logp_c, ccfg.delta,
-                           premise_ref=ref_p, rho=ctx.extras["rho"])
+    # vacuous (the one-sided mono alone cannot create a target). Round 4 adds
+    # --erase-scope {all,premise,conclusion} for the K_f-only target-set arm.
+    scope = ctx.extras["erase_scope"]
+    if scope == "all":
+        e_slice = slice(0, 2 * n)
+    elif scope == "premise":
+        e_slice = slice(0, n)
+    elif scope == "conclusion":
+        e_slice = slice(n, 2 * n)
+    else:
+        raise RuntimeError(f"unknown erase_scope {scope!r}")
+    erase = closure_erase_loss(logp[e_slice], ref_logp[e_slice], ccfg.m)
+
+    form = ctx.extras["mono_form"]
+    if form == "hinge":
+        mono = mono_loss_chain(logp_p, logp_c, ccfg.delta,
+                               premise_ref=ref_p, rho=ctx.extras["rho"])
+    elif form == "l2":
+        mono = mono_loss_l2(logp_p, logp_c, ccfg.delta,
+                            premise_ref=ref_p, rho=ctx.extras["rho"])
+    else:
+        raise RuntimeError(f"unknown mono_form {form!r}")
 
     ret_mask = b_idx >= 2 * n
     kl = runner.kl_positions(pos[ret_mask], ref_pos[ret_mask]) if ret_mask.any() \
@@ -170,6 +190,11 @@ def build_config(argv=None):
     ap.add_argument("--delta", type=float, default=0.05)
     ap.add_argument("--rho", type=float, default=1.0,
                     help="weight of the one-sided premise-rise guard inside mono")
+    ap.add_argument("--mono-form", choices=["hinge", "l2"], default="hinge",
+                    help="hinge = order constraint (T1); l2 = symmetric distance (T3)")
+    ap.add_argument("--erase-scope", choices=["all", "premise", "conclusion"],
+                    default="all",
+                    help="all = C_k (premise+conclusion); premise = K_f-only")
     ap.add_argument("--dag", default=str(paths.DAG_FILE))
     return ap.parse_args(argv)
 
@@ -181,7 +206,8 @@ def main(argv=None):
         n_forget=a.n_forget, n_retain=a.n_retain, max_len=a.max_len, lr=a.lr,
         seed=a.seed, lora_r=a.lora_r, lora_alpha=a.lora_alpha,
         extra={"m": a.m, "lam": a.lam, "mu": a.mu, "nu": a.nu, "delta": a.delta,
-               "rho": a.rho, "dag": a.dag, "rd_form": "chain_answer_logprob",
+               "rho": a.rho, "mono_form": a.mono_form, "erase_scope": a.erase_scope,
+               "dag": a.dag, "rd_form": "chain_answer_logprob",
                "deviation": "chain = geometric mean of independent premise/conclusion steps"},
     )
     runner.run(cfg, compute_loss, setup)
