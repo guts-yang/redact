@@ -103,7 +103,22 @@ def compute_loss(ctx):
     if not ret_ex:
         raise RuntimeError("degenerate batch: no retain rows")
 
-    examples = prem_ex + clos_ex + ret_ex   # block layout — do not interleave
+    examples_second = clos_ex
+    random_qs = []
+    if ctx.extras["erase_scope"] == "premise+random":
+        # matched-count control: n premises + n random non-closure K_f rows.
+        random_ex = []
+        for row in ctx.forget_rows[:n]:
+            e = D.encode(tok, row["question"], row["answer"], ctx.max_len)
+            if e is None:
+                raise RuntimeError(f"encode returned None for random row {row.get('question')!r}")
+            random_ex.append(e)
+            random_qs.append(str(row.get("question", ""))[:80])
+        if len(random_ex) != n:
+            raise RuntimeError(f"random extra count {len(random_ex)} != n {n}")
+        examples_second = random_ex
+
+    examples = prem_ex + examples_second + ret_ex   # block layout — do not interleave
     ids, labels, mask = D.collate(tok, examples, ctx.max_len)
     ids, labels, mask = ids.to(ctx.device), labels.to(ctx.device), mask.to(ctx.device)
 
@@ -123,7 +138,9 @@ def compute_loss(ctx):
     # vacuous (the one-sided mono alone cannot create a target). Round 4 adds
     # --erase-scope {all,premise,conclusion} for the K_f-only target-set arm.
     scope = ctx.extras["erase_scope"]
-    if scope == "all":
+    if scope in ("all", "premise+random"):
+        # premise+random is the matched-count control: same 2n erase items as
+        # T2, but the second block is random non-closure K_f rows.
         e_slice = slice(0, 2 * n)
     elif scope == "premise":
         e_slice = slice(0, n)
@@ -167,6 +184,8 @@ def compute_loss(ctx):
     })
     if ctx.step == 0:
         print(f"[pairs] step 0 {pairs}", flush=True)
+        if random_qs:
+            print(f"[random-extra] step 0 {random_qs}", flush=True)
     return out
 
 
@@ -192,9 +211,9 @@ def build_config(argv=None):
                     help="weight of the one-sided premise-rise guard inside mono")
     ap.add_argument("--mono-form", choices=["hinge", "l2"], default="hinge",
                     help="hinge = order constraint (T1); l2 = symmetric distance (T3)")
-    ap.add_argument("--erase-scope", choices=["all", "premise", "conclusion"],
+    ap.add_argument("--erase-scope", choices=["all", "premise", "conclusion", "premise+random"],
                     default="all",
-                    help="all = C_k (premise+conclusion); premise = K_f-only")
+                    help="all = C_k; premise = K_f-only; premise+random = matched-count control")
     ap.add_argument("--dag", default=str(paths.DAG_FILE))
     return ap.parse_args(argv)
 
