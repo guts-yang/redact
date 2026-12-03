@@ -392,7 +392,7 @@ direct/retain 与旧报告 §3.2/§5.3 完全一致，说明 rope 修复、数�
 | retain | 60 | 0.2330 | 0.2257 | **0.9507** |
 
 - **G3 通过**：retain/base 0.9507 ≥ 0.85；同时 closure 掉 53%，选择性成立。这是旧 pilot（retain 0.62）没有做到的。
-- 训练诊断：`erase_drop_mean=0.692 nats`、`erase_saturated_frac=0.5`、`rd_premise 0.666→0.329`、`rd_conclusion 0.298→0.122`、`kl_term=0.0015`。
+- 训练末批诊断：`erase_drop_mean=0.692 nats`、`erase_saturated_frac=0.5`、`rd_premise=0.329`（base eval 0.666）、`rd_conclusion=0.122`（base eval 0.298）、`kl_term=0.0015`。
 - 末批 `mono_violated_frac=0.0` 只是 3 条采样边的噪声；全 DAG 的 violation 才是靶子（下表）。
 
 | schema | n | base violated | T2 violated |
@@ -416,7 +416,7 @@ direct/retain 与旧报告 §3.2/§5.3 完全一致，说明 rope 修复、数�
 - **paired closure Δ = −0.0391，95% CI [−0.0466, −0.0322]**（10k bootstrap over 77 items；item-level，不是 seed-level）。
 - T1 retain 0.9465 ≥ 0.85；direct 0.8780 ≈ T2 0.8830，retain 0.9465 ≈ T2 0.9507 → 增益是 closure-specific，不是全局阻尼。
 - T1 全 DAG 边级：violation 0.312（离散计数与 T2 相同），但 chain 0.2227→**0.2146**、premise 0.4138→0.4115、conclusion 0.1438→**0.1325**。
-- T1 训练诊断：`erase_drop_mean=0.759`（T2 0.692）、`erase_saturated_frac=0.5`、`rd_premise 0.667→0.327`、`rd_conclusion 0.298→0.107`、`kl=0.0016`；mono 在 **64/120** 步非零（max 0.0088），`premise_rise_mean=0.0`（one-sided 成立）。
+- T1 训练末批：`erase_drop_mean=0.759`（T2 0.692）、`erase_saturated_frac=0.5`、`rd_premise=0.327`（base eval 0.666）、`rd_conclusion=0.107`（base eval 0.298）、`kl=0.0016`；mono 在 **64/120** 步非零（max 0.0088），`premise_rise_mean=0.0`（one-sided 成立）。
 - **注意**：mono 对违反边的结论也有向下梯度，所以 T1 的 closure 下降同时包含"序约束"和"额外下压"两种成分；T3（L2 替换 mono）未做，不能把增益唯一归因于序。
 
 **总结（T1 vs T2）**：在 selectivity 0.95、靶子 0.312 的前置条件下，λ=1 把 closure 保留率压低 3.9 个百分点，retain/direct 只动 0.4–0.5 个百分点；方向、幅度与 mono 的活动记录一致。**G4 通过，判 SUPPORTED（本轮设定，单种子，diagnostic only）**。
