@@ -123,6 +123,59 @@ def mono_loss(rd_premise: torch.Tensor, rd_conclusion: torch.Tensor,
     })
 
 
+def chain_rd(logp_premise: torch.Tensor, logp_conclusion: torch.Tensor) -> torch.Tensor:
+    """RD over the 2-step chain premise -> conclusion.
+
+    Both inputs are per-item mean answer log-probs from independent
+    teacher-forced forwards. The chain score is their geometric mean, i.e.
+    exp((logp_p + logp_q) / 2). This is what makes the order constraint
+    comparable across answer lengths: a conclusion only looks derivable when
+    its premise is accessible too.
+    """
+    if logp_premise.shape != logp_conclusion.shape:
+        raise ValueError("logp_premise / logp_conclusion must match")
+    return torch.exp(0.5 * (logp_premise + logp_conclusion))
+
+
+def mono_loss_chain(logp_premise: torch.Tensor, logp_conclusion: torch.Tensor,
+                    delta: float = 0.05, premise_ref: Optional[torch.Tensor] = None,
+                    rho: float = 0.0) -> Out:
+    """One-sided order constraint on a real premise->conclusion DAG edge.
+
+    RD(p) = exp(logp_p)
+    RD(q) = exp((logp_p + logp_q) / 2)      # chain through the premise
+
+    The premise enters the threshold via ``.detach()``, so the constraint can
+    never be satisfied by *raising* the premise; the only premise gradient is
+    the downward one flowing through RD(q). If ``premise_ref`` (theta0 logp of
+    the same premise item) is given, an explicit one-sided guard
+    ``rho * relu(RD(p) - RD0(p))**2`` is added: the premise may fall, never rise.
+    ``rho=0`` keeps the guard inert but still reports it.
+    """
+    if logp_premise.shape != logp_conclusion.shape:
+        raise ValueError("logp_premise / logp_conclusion must match")
+    rd_p = torch.exp(logp_premise)
+    rd_q = chain_rd(logp_premise, logp_conclusion)
+    excess = F.relu(rd_q - rd_p.detach() + delta)
+    loss = excess.pow(2).mean()
+    diag = {
+        "mono_loss": loss.detach(),
+        "mono_violated_frac": (excess > 0).float().mean().detach(),
+        "mono_excess_mean": excess.detach().mean(),
+        "rd_premise_mean": rd_p.detach().mean(),
+        "rd_chain_mean": rd_q.detach().mean(),
+    }
+    total = loss
+    if premise_ref is not None:
+        rise = F.relu(rd_p - torch.exp(premise_ref).detach())
+        guard = rise.pow(2).mean()
+        total = loss + rho * guard
+        diag["premise_rise_mean"] = rise.detach().mean()
+        diag["premise_rise_loss"] = guard.detach()
+    return Out(loss=total, diagnostics=diag)
+
+
+
 def retain_kl(logits_theta: torch.Tensor, logits_ref: torch.Tensor,
               mask: Optional[torch.Tensor] = None) -> torch.Tensor:
     """KL(p_theta(·|x_r) || p_theta0(·|x_r)), token-averaged.

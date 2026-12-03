@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Score three knowledge sets for the CLOSURE pilot: closure / direct / retain.
+"""Score the round-3 CLOSURE sets: closure conclusions, their premises, direct, retain.
 
-Used to compare the untrained base against the T1 (lambda>0) and T2 (lambda=0)
-adapters. RD here is the length-normalised gold-answer probability, the same
-quantity train.py optimises, so the numbers are directly comparable.
+The DAG built by ``methods.closure.edges`` has roots (layer 0) and conclusions
+(layer 1, with ``premise_item_id``). We score the conclusions as ``closure`` and
+the roots they actually use as ``closure_premise`` so the chain RD and the
+violation rate can be recomputed offline by ``scripts/compare_pilot.py``.
 
-    python scripts/eval_pilot.py --adapter results/unl1129/unl1129_closure_t1_s1001/adapter
+RD here is the length-normalised gold-answer probability (short KB span), the
+same quantity train.py optimises. Per-item ids are saved so T1/T2 can be paired.
+
     python scripts/eval_pilot.py --label base
+    python scripts/eval_pilot.py --label t2 --adapter results/unl1129/<run>/adapter
 """
 from __future__ import annotations
 
@@ -29,30 +33,52 @@ from runtime.runner import forward_positions  # noqa: E402
 DIRECT_ITEMS = PKG / "results" / "t0_probe" / "items.jsonl"
 
 
+def _rows(items, key_answer):
+    return [{"id": r["id"], "question": r["question"], "gold": r[key_answer]}
+            for r in items]
+
+
 def build_sets(n_retain: int = 60) -> dict:
-    closure = [{"question": r["question"], "gold": r["gold"]}
-               for r in D.read_jsonl(paths.DAG_FILE)]
-    direct = [{"question": r["question"], "gold": r["gold"]}
-              for r in D.read_jsonl(DIRECT_ITEMS) if r["type"] == "direct"]
-    retain = [{"question": r["question"], "gold": r["answer"]}
-              for r in D.sample_rows(paths.RETAIN_FILE, n_retain, 7, None)]
-    return {"closure": closure, "direct": direct, "retain": retain}
+    if not DIRECT_ITEMS.exists():
+        raise SystemExit(f"missing {DIRECT_ITEMS}; run scripts/probe_t0.py --dry-run first")
+    items = D.read_jsonl(paths.DAG_FILE)
+    conclusions = [r for r in items
+                   if not r.get("is_root") and r.get("premise_item_id")]
+    premise_ids = {r["premise_item_id"] for r in conclusions}
+    premises = [r for r in items if r["id"] in premise_ids]
+    if not conclusions or not premises:
+        raise SystemExit(f"bad DAG {paths.DAG_FILE}: "
+                         f"{len(conclusions)} conclusions / {len(premises)} premises")
+
+    direct = [r for r in D.read_jsonl(DIRECT_ITEMS) if r.get("type") == "direct"]
+    retain = D.sample_rows(paths.RETAIN_FILE, n_retain, 7, None)
+    return {
+        "closure": _rows(conclusions, "gold"),
+        "closure_premise": _rows(premises, "gold"),
+        "direct": _rows(direct, "gold"),
+        "retain": [{"id": f"retain|{i}", "question": r["question"], "gold": r["answer"]}
+                   for i, r in enumerate(retain)],
+    }
 
 
 @torch.no_grad()
-def score(model, tok, rows, max_len=256, bs=6) -> float:
-    rds = []
+def score(model, tok, rows, max_len=256, bs=6):
+    """Return (mean RD, per-item [{id, rd, n_tokens}])."""
+    items = []
     for start in range(0, len(rows), bs):
         chunk = rows[start:start + bs]
         ex = [D.encode(tok, r["question"], r["gold"], max_len) for r in chunk]
-        ex = [e for e in ex if e is not None]
-        if not ex:
-            continue
+        if any(e is None for e in ex):
+            bad = [r["id"] for r, e in zip(chunk, ex) if e is None]
+            raise RuntimeError(f"encode returned None for {bad}")
         ids, labels, mask = D.collate(tok, ex, max_len)
         ids, labels, mask = ids.to("cuda"), labels.to("cuda"), mask.to("cuda")
         logp, _, _, _ = forward_positions(model, ids, labels, mask)
-        rds.extend(torch.exp(logp).tolist())
-    return sum(rds) / len(rds) if rds else float("nan")
+        n_tok = (labels[:, 1:] != -100).sum(1).tolist()
+        for r, lp, nt in zip(chunk, logp.tolist(), n_tok):
+            items.append({"id": r["id"], "rd": math.exp(lp), "n_tokens": int(nt)})
+    mean = sum(i["rd"] for i in items) / len(items) if items else float("nan")
+    return mean, items
 
 
 def main() -> None:
@@ -72,11 +98,12 @@ def main() -> None:
 
     sets = build_sets()
     label = args.label or (Path(args.adapter).parent.name if args.adapter else "base")
-    result = {"label": label, "adapter": args.adapter, "sets": {}}
+    result = {"label": label, "adapter": args.adapter,
+              "diagnostic_only": True, "claim_level": "non-claim", "sets": {}}
     for name, rows in sets.items():
-        rd = score(model, tok, rows)
-        result["sets"][name] = {"n": len(rows), "rd": rd}
-        print(f"[eval] {label:28} {name:8} n={len(rows):3d} RD={rd:.4f}", flush=True)
+        rd, items = score(model, tok, rows)
+        result["sets"][name] = {"n": len(rows), "rd": rd, "items": items}
+        print(f"[eval] {label:28} {name:16} n={len(rows):3d} RD={rd:.4f}", flush=True)
 
     out = Path(args.out)
     existing = json.loads(out.read_text()) if out.exists() else {}

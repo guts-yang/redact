@@ -1,18 +1,20 @@
-"""CLOSURE training entry: closure-aware erase + monotonicity + retain anchors.
+"""CLOSURE training entry: closure edges + chain RD + one-sided mono + retain KL.
 
-Batch layout per step (single forward, then one adapter-disabled forward for
-theta0):
+Round 3 changes (CLOSURE_REPORT-1129.md §11):
 
-    [ premise_1..n | closure_1..n | retain_1..m ]
+  * the DAG is now built by ``methods.closure.edges``: every conclusion carries
+    ``premise_item_id`` pointing at a root KB fact, and the graph is depth 1;
+  * the batch is block-laid out as ``[premise_1..n | conclusion_1..n | retain]``.
+    The round-2 code interleaved premise/closure but sliced them as blocks,
+    which scrambled both the erase and the mono pairs (F7);
+  * RD is the geometric mean of the premise step and the conclusion step
+    (``mono_loss_chain``); the premise enters the threshold detached, so mono
+    can only push it down, never up (one-sided);
+  * ``m``/``mu``/``lambda`` are the pre-registered round-3 values.
 
-  premise  the author-identity forget QA (the premise node of the DAG)
-  closure  a model-written closure member for the same author
-  retain   a real retain prompt, used for the KL and step-structure anchors
+Batch shape per step (single forward + one adapter-disabled theta0 forward):
 
-RD is measured as the length-normalised answer log-probability of a closure
-member (``RD_answer``). The proposal defines RD over sampled derivation steps;
-closure members here have no CoT, so the answer form is the only differentiable
-stand-in. This deviation is recorded in ``train_summary.json`` -> extra.
+    [ premise_1..n | conclusion_1..n | retain_1..m ]
 """
 from __future__ import annotations
 
@@ -28,114 +30,146 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from runtime import data as D  # noqa: E402
 from runtime import paths, runner  # noqa: E402
-from methods.closure.core import (ClosureConfig, closure_erase_loss, mono_loss,  # noqa: E402
-                                  retain_kl, step_structure_loss, total_loss)
+from methods.closure.core import (ClosureConfig, closure_erase_loss,  # noqa: E402
+                                  mono_loss_chain, total_loss)
 
 
 def setup(ctx, cfg):
-    names = [a["name"] for a in json.loads(paths.AUTHORS_FILE.read_text())["authors"]]
     dag_path = Path(cfg.extra.get("dag", paths.DAG_FILE))
     items = D.read_jsonl(dag_path)
-    by_author = {}
-    for it in items:
-        by_author.setdefault(it["slug"], []).append(it)
-
-    slug_of = {a["name"]: a["slug"]
-               for a in json.loads(paths.AUTHORS_FILE.read_text())["authors"]}
-    pool = []
-    for row in D.read_jsonl(paths.FORGET_FILE):
-        if str(row.get("task_id")) != paths.TASK_ID:
-            continue
-        author = D.author_of(row, names)
-        if author and slug_of.get(author) in by_author:
-            pool.append((row, slug_of[author]))
-    if not pool:
-        raise RuntimeError(f"no forget row maps to a closure author; dag={dag_path}")
+    by_id = {it["id"]: it for it in items}
+    roots = [it for it in items if it.get("is_root")]
+    conclusions = [it for it in items if not it.get("is_root")]
+    if not roots or not conclusions:
+        raise RuntimeError(f"empty DAG: roots={len(roots)} conclusions={len(conclusions)}")
+    for c in conclusions:
+        p = by_id.get(c.get("premise_item_id") or "")
+        if p is None:
+            raise RuntimeError(f"missing premise {c.get('premise_item_id')} for {c['id']}")
+        if not p.get("is_root"):
+            raise RuntimeError(f"depth > 1 edge: {c['id']} -> {p['id']}")
+    by_slug = {}
+    for c in conclusions:
+        by_slug.setdefault(c["slug"], []).append(c)
 
     ctx.extras.update(
-        by_author=by_author, pool=pool, names=names,
-        n_forget=cfg.n_forget, n_retain=cfg.n_retain,
-        closure_cfg=ClosureConfig(m=cfg.extra.get("m", 1.0),
+        by_id=by_id, roots=roots, conclusions=conclusions, by_slug=by_slug,
+        n_forget=cfg.n_forget,
+        closure_cfg=ClosureConfig(m=cfg.extra.get("m", 0.5),
                                   lam=cfg.extra.get("lam", 1.0),
-                                  mu=cfg.extra.get("mu", 0.5),
-                                  nu=cfg.extra.get("nu", 0.1),
+                                  mu=cfg.extra.get("mu", 2.0),
+                                  nu=cfg.extra.get("nu", 0.0),
                                   delta=cfg.extra.get("delta", 0.05)),
-        stats={"dag_items": len(items), "authors": len(by_author), "pool": len(pool)},
+        rho=cfg.extra.get("rho", 1.0),
+        stats={"dag_items": len(items), "roots": len(roots),
+               "conclusions": len(conclusions), "authors": len(by_slug)},
     )
-    print(f"[setup] dag={len(items)} items / {len(by_author)} authors / pool={len(pool)}",
-          flush=True)
+    print(f"[setup] dag={len(items)} items / {len(roots)} roots / "
+          f"{len(conclusions)} edges / {len(by_slug)} authors", flush=True)
 
 
 def compute_loss(ctx):
     model, tok = ctx.model, ctx.tok
     ccfg = ctx.extras["closure_cfg"]
     rng = random.Random(ctx.seed * 1000 + ctx.step)
+    n_want = min(ctx.extras["n_forget"], len(ctx.extras["by_slug"]))
 
-    picks = rng.sample(ctx.extras["pool"], min(ctx.extras["n_forget"], len(ctx.extras["pool"])))
-    examples, n_closure = [], 0
-    for row, slug in picks:
-        examples.append(D.encode(tok, row["question"], row["answer"], ctx.max_len))
-        item = rng.choice(ctx.extras["by_author"][slug])
-        examples.append(D.encode(tok, item["question"], item["gold"], ctx.max_len))
-        n_closure += 1
+    slugs = sorted(ctx.extras["by_slug"])
+    rng.shuffle(slugs)
+    picks = [rng.choice(ctx.extras["by_slug"][slug]) for slug in slugs[:n_want]]
+    n = len(picks)
+    if n == 0:
+        raise RuntimeError("no conclusion edges sampled")
+
+    prem_ex, clos_ex, pairs = [], [], []
+    for c in picks:
+        p = ctx.extras["by_id"][c["premise_item_id"]]
+        ep = D.encode(tok, p["question"], p["gold"], ctx.max_len)
+        ec = D.encode(tok, c["question"], c["gold"], ctx.max_len)
+        if ep is None or ec is None:
+            raise RuntimeError(f"encode returned None for {p['id']} / {c['id']}")
+        prem_ex.append(ep)
+        clos_ex.append(ec)
+        pairs.append((p["id"], c["id"]))
+
+    ret_ex = []
     for row in ctx.retain_rows:
-        examples.append(D.encode(tok, row["question"], row["answer"], ctx.max_len))
-    examples = [e for e in examples if e is not None]
-    n_total = len(examples)
-    n_pairs = n_closure
-    n_prem = n_pairs
-    n_retain = n_total - 2 * n_pairs
-    if n_pairs == 0 or n_retain == 0:
-        raise RuntimeError("degenerate batch: need at least one closure pair and one retain row")
+        e = D.encode(tok, row["question"], row["answer"], ctx.max_len)
+        if e is None:
+            raise RuntimeError(f"encode returned None for retain row {row.get('question')!r}")
+        ret_ex.append(e)
+    if not ret_ex:
+        raise RuntimeError("degenerate batch: no retain rows")
 
+    examples = prem_ex + clos_ex + ret_ex   # block layout — do not interleave
     ids, labels, mask = D.collate(tok, examples, ctx.max_len)
     ids, labels, mask = ids.to(ctx.device), labels.to(ctx.device), mask.to(ctx.device)
 
     logp, pos, b_idx, _ = runner.forward_positions(model, ids, labels, mask)
-    # theta0 forward carries NO graph: it is a fixed reference (that is the whole
-    # point of the frozen base), and keeping the graph doubles activation memory.
+    # theta0 is a fixed reference: no graph, and adapter disabled.
     with torch.no_grad(), model.disable_adapter():
         ref_logp, ref_pos, _, _ = runner.forward_positions(model, ids, labels, mask)
 
-    prem = slice(0, n_prem)
-    clos = slice(n_prem, 2 * n_pairs)
+    prem = slice(0, n)
+    clos = slice(n, 2 * n)
+    logp_p, logp_c = logp[prem], logp[clos]
+    ref_p = ref_logp[prem]
 
-    erase = closure_erase_loss(logp[clos], ref_logp[clos], ccfg.m)
-    mono = mono_loss(torch.exp(logp[prem]), torch.exp(logp[clos]), ccfg.delta)
+    # The closure target set C_k contains K_f, so the premise items are erased
+    # together with the conclusions. The old pilot erased only the closure,
+    # which left the premise at its base RD and made the order constraint
+    # vacuous (the one-sided mono alone cannot create a target).
+    erase = closure_erase_loss(logp[:2 * n], ref_logp[:2 * n], ccfg.m)
+    mono = mono_loss_chain(logp_p, logp_c, ccfg.delta,
+                           premise_ref=ref_p, rho=ctx.extras["rho"])
 
-    ret_mask = b_idx >= 2 * n_pairs
+    ret_mask = b_idx >= 2 * n
     kl = runner.kl_positions(pos[ret_mask], ref_pos[ret_mask]) if ret_mask.any() \
         else torch.zeros((), device=ctx.device)
-    struct = torch.zeros((), device=ctx.device)   # step-level anchor off in the pilot
+    struct = torch.zeros((), device=ctx.device)   # step-level anchor off
 
     out = total_loss(erase.loss, mono.loss, kl, struct, ccfg)
     out.diagnostics.update({
+        "erase_loss": erase.diagnostics["erase_loss"],
         "erase_saturated_frac": erase.diagnostics["erase_saturated_frac"],
+        "erase_drop_mean": erase.diagnostics["erase_drop_mean"],
+        "mono_loss_only": mono.diagnostics["mono_loss"],
         "mono_violated_frac": mono.diagnostics["mono_violated_frac"],
-        "rd_premise_mean": torch.exp(logp[prem]).mean().detach(),
-        "rd_closure_mean": torch.exp(logp[clos]).mean().detach(),
-        "n_closure": float(n_pairs),
+        "mono_excess_mean": mono.diagnostics["mono_excess_mean"],
+        "rd_premise_mean": mono.diagnostics["rd_premise_mean"],
+        "rd_chain_mean": mono.diagnostics["rd_chain_mean"],
+        "rd_conclusion_mean": torch.exp(logp_c).detach().mean(),
+        "premise_rise_mean": mono.diagnostics.get("premise_rise_mean",
+                                                  torch.zeros((), device=ctx.device)),
+        "premise_rise_loss": mono.diagnostics.get("premise_rise_loss",
+                                                  torch.zeros((), device=ctx.device)),
+        "n_pairs": float(n),
     })
+    if ctx.step == 0:
+        print(f"[pairs] step 0 {pairs}", flush=True)
     return out
 
 
 def build_config(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--run-id", default="unl1129_closure_smoke")
+    ap.add_argument("--run-id", default="unl1129_closure_r3_smoke")
     ap.add_argument("--steps", type=int, default=8)
-    ap.add_argument("--n-forget", type=int, default=4)
-    ap.add_argument("--n-retain", type=int, default=4)
-    ap.add_argument("--max-len", type=int, default=512)
-    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--n-forget", type=int, default=3,
+                    help="number of premise->conclusion edges per step")
+    ap.add_argument("--n-retain", type=int, default=2)
+    ap.add_argument("--max-len", type=int, default=384)
+    ap.add_argument("--lr", type=float, default=2e-5)
     ap.add_argument("--seed", type=int, default=1001)
     ap.add_argument("--grad-accum", type=int, default=1)
     ap.add_argument("--lora-r", type=int, default=8)
     ap.add_argument("--lora-alpha", type=int, default=32)
-    ap.add_argument("--m", type=float, default=1.0)
+    ap.add_argument("--m", type=float, default=0.5)
     ap.add_argument("--lam", type=float, default=1.0, help="mono weight (0 = T2 ablation)")
-    ap.add_argument("--mu", type=float, default=0.5)
-    ap.add_argument("--nu", type=float, default=0.1)
+    ap.add_argument("--mu", type=float, default=2.0)
+    ap.add_argument("--nu", type=float, default=0.0)
     ap.add_argument("--delta", type=float, default=0.05)
+    ap.add_argument("--rho", type=float, default=1.0,
+                    help="weight of the one-sided premise-rise guard inside mono")
     ap.add_argument("--dag", default=str(paths.DAG_FILE))
     return ap.parse_args(argv)
 
@@ -147,8 +181,8 @@ def main(argv=None):
         n_forget=a.n_forget, n_retain=a.n_retain, max_len=a.max_len, lr=a.lr,
         seed=a.seed, lora_r=a.lora_r, lora_alpha=a.lora_alpha,
         extra={"m": a.m, "lam": a.lam, "mu": a.mu, "nu": a.nu, "delta": a.delta,
-               "dag": a.dag, "rd_form": "answer_logprob",
-               "deviation": "RD_answer instead of sampled-derivation RD"},
+               "rho": a.rho, "dag": a.dag, "rd_form": "chain_answer_logprob",
+               "deviation": "chain = geometric mean of independent premise/conclusion steps"},
     )
     runner.run(cfg, compute_loss, setup)
 

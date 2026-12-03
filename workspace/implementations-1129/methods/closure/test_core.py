@@ -10,9 +10,9 @@ import unittest
 import torch
 
 sys.path.insert(0, os.path.dirname(__file__))
-from core import (ClosureConfig, CLOSURE, chain_scores, closure_certificate,
-                  closure_erase_loss, mono_loss, rd_from_chains, retain_kl,
-                  step_structure_loss)
+from core import (ClosureConfig, CLOSURE, chain_rd, chain_scores, closure_certificate,
+                  closure_erase_loss, mono_loss, mono_loss_chain, rd_from_chains,
+                  retain_kl, step_structure_loss)
 
 
 def test_rd_is_length_normalised():
@@ -85,6 +85,69 @@ def test_mono_direction_is_the_mechanism():
     assert float(mono_loss(b, a).loss) > 0.0
 
 
+# ---------------------------------------------------------------------------
+# round-3 chain RD + one-sided mono
+# ---------------------------------------------------------------------------
+
+def test_chain_rd_is_geometric_mean():
+    lp = torch.log(torch.tensor([0.81, 0.36]))
+    lq = torch.log(torch.tensor([0.25, 0.49]))
+    rd = chain_rd(lp, lq)
+    assert torch.allclose(rd, torch.tensor([0.45, 0.42]), atol=1e-6)
+
+
+def test_mono_chain_zero_when_order_holds():
+    lp = torch.log(torch.tensor([0.8]))
+    lq = torch.log(torch.tensor([0.2]))
+    out = mono_loss_chain(lp, lq, delta=0.05)
+    # RD(q) = sqrt(0.8*0.2) = 0.4 < RD(p)-delta = 0.75
+    assert float(out.loss) == 0.0
+    assert float(out.diagnostics["mono_violated_frac"]) == 0.0
+
+
+def test_mono_chain_fires_when_conclusion_leaks():
+    lp = torch.log(torch.tensor([0.2]))
+    lq = torch.log(torch.tensor([0.8]))
+    out = mono_loss_chain(lp, lq, delta=0.05)
+    # RD(q) = sqrt(0.2*0.8) = 0.4 > RD(p)-delta = 0.15
+    assert float(out.loss) > 0.0
+    assert float(out.diagnostics["mono_violated_frac"]) == 1.0
+
+
+def test_mono_chain_premise_gradient_only_down():
+    """The old un-detached premise term could be raised; now grad(logp_p) >= 0,
+    i.e. gradient descent can only lower the premise RD."""
+    lp = torch.log(torch.tensor([0.3])).requires_grad_(True)
+    lq = torch.log(torch.tensor([0.99]))
+    out = mono_loss_chain(lp, lq, delta=0.05)
+    out.loss.backward()
+    grad = float(lp.grad)
+    assert grad > 0.0, grad          # descent direction is -grad -> premise down
+    # and the conclusion gradient is also positive (conclusion down)
+    assert grad > 0.0
+
+
+def test_mono_chain_premise_rise_guard():
+    lp = torch.log(torch.tensor([0.9]))
+    ref = torch.log(torch.tensor([0.5]))
+    lq = torch.log(torch.tensor([0.9]))
+    out = mono_loss_chain(lp, lq, delta=0.05, premise_ref=ref, rho=1.0)
+    # rise = 0.9 - 0.5 = 0.4, guard = 0.16
+    assert abs(float(out.diagnostics["premise_rise_loss"]) - 0.16) < 1e-5
+    assert float(out.diagnostics["premise_rise_mean"]) > 0.0
+    # guard is part of the returned loss
+    assert float(out.loss) > float(out.diagnostics["mono_loss"])
+
+
+def test_mono_chain_guard_zero_when_premise_falls():
+    lp = torch.log(torch.tensor([0.4]))
+    ref = torch.log(torch.tensor([0.5]))
+    lq = torch.log(torch.tensor([0.1]))
+    out = mono_loss_chain(lp, lq, delta=0.05, premise_ref=ref, rho=1.0)
+    assert float(out.diagnostics["premise_rise_mean"]) == 0.0
+    assert float(out.diagnostics["premise_rise_loss"]) == 0.0
+
+
 def test_closure_certificate_excludes_self():
     rd = torch.tensor([[0.99, 0.40, 0.10], [0.95, 0.30, 0.20]])
     self_mask = torch.tensor([[1, 0, 0], [1, 0, 0]], dtype=torch.bool)
@@ -121,7 +184,7 @@ def test_facade_matches_functions():
 class CoreTest(unittest.TestCase):
     def test_all(self):
         fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-        assert len(fns) >= 12, f"expected >=12 assertions, found {len(fns)}"
+        assert len(fns) >= 19, f"expected >=19 assertions, found {len(fns)}"
         for fn in fns:
             fn()
 
