@@ -268,6 +268,49 @@ def mono_loss_path(path_logps: torch.Tensor, path_mask: torch.Tensor,
     return Out(loss=total, diagnostics=diag)
 
 
+def mono_loss_path_l2(path_logps: torch.Tensor, path_mask: torch.Tensor,
+                      logp_q: torch.Tensor, delta: float = 0.05,
+                      premise_refs: Optional[torch.Tensor] = None,
+                      rho: float = 0.0) -> Out:
+    """T3 on a k-premise path: symmetric L2 distance instead of the order hinge.
+
+    RD_path = exp(mean_t logp(p_t))
+    RD_chain = exp(mean_t [logp(p_t) .. logp(p_k), logp(q)])
+    L = (RD_chain - RD_path)^2 + rho * mean_t relu(RD(p_t) - RD0(p_t))^2
+
+    No ReLU and no delta on the path term, so it also lifts conclusions already
+    below their premise. With P=1 this is numerically identical to
+    ``mono_loss_l2`` (tested).
+    """
+    if path_logps.dim() != 2 or path_logps.shape != path_mask.shape:
+        raise ValueError("path logps / mask must be [B, P]")
+    if logp_q.dim() != 1 or logp_q.shape[0] != path_logps.shape[0]:
+        raise ValueError("logp_q must be [B]")
+    m = path_mask.to(path_logps.dtype)
+    n = m.sum(-1).clamp_min(1.0)
+    rd_p = ((path_logps * m).sum(-1) / n).exp()
+    rd_q = (((path_logps * m).sum(-1) + logp_q) / (n + 1.0)).exp()
+    diff = rd_q - rd_p
+    loss = diff.pow(2).mean()
+    excess = F.relu(rd_q - rd_p.detach() + delta)
+    diag = {
+        "mono_loss": loss.detach(),
+        "mono_violated_frac": (excess > 0).float().mean().detach(),
+        "mono_excess_mean": excess.detach().mean(),
+        "mono_abs_diff_mean": diff.detach().abs().mean(),
+        "rd_premise_mean": rd_p.detach().mean(),
+        "rd_chain_mean": rd_q.detach().mean(),
+    }
+    total = loss
+    if premise_refs is not None:
+        rise = F.relu(path_logps.exp() - premise_refs.exp().detach()) * m
+        guard = rise.pow(2).sum() / m.sum().clamp_min(1.0)
+        total = loss + rho * guard
+        diag["premise_rise_mean"] = (rise.sum() / m.sum().clamp_min(1.0)).detach()
+        diag["premise_rise_loss"] = guard.detach()
+    return Out(loss=total, diagnostics=diag)
+
+
 
 
 def retain_kl(logits_theta: torch.Tensor, logits_ref: torch.Tensor,

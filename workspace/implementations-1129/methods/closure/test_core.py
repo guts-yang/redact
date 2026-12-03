@@ -12,8 +12,9 @@ import torch
 sys.path.insert(0, os.path.dirname(__file__))
 from core import (ClosureConfig, CLOSURE, chain_rd, chain_rd_steps, chain_scores,
                   closure_certificate, closure_erase_loss, mono_loss,
-                  mono_loss_chain, mono_loss_l2, mono_loss_path, rd_from_chains,
-                  retain_kl, step_structure_loss)
+                  mono_loss_chain, mono_loss_l2, mono_loss_path,
+                  mono_loss_path_l2, rd_from_chains, retain_kl,
+                  step_structure_loss)
 
 
 def test_rd_is_length_normalised():
@@ -256,6 +257,22 @@ def test_facade_matches_functions():
     m = CLOSURE(cfg)
     a = torch.tensor([-2.0]); ref = torch.zeros(1)
     assert abs(float(m.erase(a, ref).loss) - float(closure_erase_loss(a, ref, 1.0).loss)) < 1e-9
+
+
+def test_mono_path_l2_matches_l2_at_p1():
+    """The T3 path form must reduce to the old single-premise L2 at P=1."""
+    torch.manual_seed(0)
+    lp = -torch.rand(5) * 2.0
+    lq = -torch.rand(5) * 2.0
+    ref = lp + torch.rand(5) * 0.1
+    a = mono_loss_path_l2(lp[:, None], torch.ones(5, 1, dtype=torch.bool), lq,
+                          0.05, ref[:, None], 1.0)
+    b = mono_loss_l2(lp, lq, 0.05, ref, 1.0)
+    assert torch.allclose(a.loss, b.loss, atol=1e-6), (float(a.loss), float(b.loss))
+    assert abs(float(a.diagnostics["mono_abs_diff_mean"])
+               - float(b.diagnostics["mono_abs_diff_mean"])) < 1e-6
+    assert abs(float(a.diagnostics["premise_rise_mean"])
+               - float(b.diagnostics["premise_rise_mean"])) < 1e-6
 
 
 class CoreTest(unittest.TestCase):

@@ -2,7 +2,9 @@
 
 Round 5 (5-hour sprint): path_item_ids (1-2 premises), mono_loss_path, neutral
 matched (world_facts/real_authors), retain50. A depth-1 path is numerically the
-old 2-step chain (mono_loss_path P=1 == mono_loss_chain).
+old 2-step chain (mono_loss_path P=1 == mono_loss_chain). ``mono_form=l2`` uses
+``mono_loss_path_l2`` (P=1 == mono_loss_l2), so the T3 distance arm also runs on
+k-step paths.
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from runtime import data as D  # noqa: E402
 from runtime import paths, runner  # noqa: E402
 from methods.closure.core import (ClosureConfig, closure_erase_loss,  # noqa: E402
-                                  mono_loss_path, total_loss)
+                                  mono_loss_path, mono_loss_path_l2, total_loss)
 
 
 def setup(ctx, cfg):
@@ -79,8 +81,6 @@ def setup(ctx, cfg):
 def compute_loss(ctx):
     model, tok = ctx.model, ctx.tok
     ccfg = ctx.extras["closure_cfg"]
-    if ctx.extras["mono_form"] != "hinge":
-        raise RuntimeError("large-closure T3 (path L2) is not implemented in this sprint")
     rng = random.Random(ctx.seed * 1000 + ctx.step)
     slugs = sorted(ctx.extras["by_slug"])
     rng.shuffle(slugs)
@@ -170,8 +170,15 @@ def compute_loss(ctx):
         raise RuntimeError(f"unknown erase_scope {scope!r}")
     erase = closure_erase_loss(logp[e_slice], ref_logp[e_slice], ccfg.m)
 
-    mono = mono_loss_path(path_logps, path_mask, logp_c, ccfg.delta,
-                          premise_refs=ref_path, rho=ctx.extras["rho"])
+    form = ctx.extras["mono_form"]
+    if form == "hinge":
+        mono = mono_loss_path(path_logps, path_mask, logp_c, ccfg.delta,
+                              premise_refs=ref_path, rho=ctx.extras["rho"])
+    elif form == "l2":
+        mono = mono_loss_path_l2(path_logps, path_mask, logp_c, ccfg.delta,
+                                 premise_refs=ref_path, rho=ctx.extras["rho"])
+    else:
+        raise RuntimeError(f"unknown mono_form {form!r}")
 
     ret_mask = b_idx >= n_path + n
     kl = runner.kl_positions(pos[ret_mask], ref_pos[ret_mask]) if ret_mask.any() \
