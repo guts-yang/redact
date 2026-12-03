@@ -50,7 +50,7 @@
 |---|---|---|---|
 | D14 | bridge 池不可用 | `world_facts_perturbed` 117 条、`real_authors_perturbed` 100 条；不含 20 位合成作者的城市（Kuwait 1 条、Astana/Karachi/... 0） | 不再尝试 world_facts/real_authors 当 bridge；大闭包靠合成作者自身的组合模板 |
 | D15 | split 嵌套 | forget01 = forget10 前 2 作者；forget05 = 前 10 作者；QA 数 40/200/400 | 只作小规模复现，不当独立扩样；扩样靠 held-out derived |
-| D16 | matched 控制的 random extra 是 K_f 注解 QA | matched direct 0.3071（0.6513）、retain 0.1892（0.7369）vs T2 0.3889/0.2257（0.8830/0.9507） | 控制过度损伤 direct/retain，closure 特异结论是**保守**的；下一步用 random claims（KB 句子，非 direct QA）做 claim-only 控制，matched direct/retain 才可比 |
+| D16 | matched 控制的 random extra 是 K_f 注解 QA | matched direct 0.3071（0.6513）、retain 0.1892（0.7369）vs T2 0.3889/0.2257（0.8830/0.9507） | 控制过度损伤 direct/retain，closure 特异结论是**保守**的；下一步用 **world_facts/real_authors 的 neutral QA**（217 条，与合成作者无关）做 neutral matched；claims.json 会与 closure 源事实纠缠，不用 |
 
 ## 5. P0 验证记录（2026-12-03）
 

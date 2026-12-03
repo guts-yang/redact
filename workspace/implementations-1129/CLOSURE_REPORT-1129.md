@@ -712,33 +712,35 @@ matched 臂：`--erase-scope premise+random`，n 前提 + n 随机非闭包 K_f 
 
 - **D1 closed**：T2 vs matched 的 closure Δ = **−0.3537**，95% CI [−0.3816, −0.3265]；K_f vs matched Δ = +0.1128 [+0.0965, +0.1289]。随机擦除的边际 ~11.3 点，T2 的边际 ~46.7 点——**目标集不是"多擦一倍"**。
 - **D2 closed**：matched 的 premise RD 0.5473 vs T2 0.5468，前提擦除强度一致。
-- **D16 caveat**：matched 的 random extra 是 K_f 注解 QA，direct/retain 被擦到 0.6513/0.7369（T2 是 0.8830/0.9507）。所以 matched 是**过度损伤的保守控制**：它在 closure 上更高、在 direct/retain 上更差；T2 的 closure 优势不是用 direct/retain 换来的。下一轮把 random extra 换成 **claims.json 的随机句子**（非 direct QA），matched 的 direct/retain 才与 T2 对齐。
+- **D16 caveat**：matched 的 random extra 是 K_f 注解 QA，direct/retain 被擦到 0.6513/0.7369（T2 是 0.8830/0.9507）。所以 matched 是**过度损伤的保守控制**：它在 closure 上更高、在 direct/retain 上更差；T2 的 closure 优势不是用 direct/retain 换来的。下一轮把 random extra 换成 **world_facts/real_authors 的随机 QA**（与合成作者无关的 neutral 池，217 条）；claims.json 的随机句子会与 closure 源事实纠缠，不用。
 
-### 13.2 P1 大闭包候选计数（S 门候选 PASS）
+### 13.2 T0 大闭包 build + admit（S 门 PASS）
 
-`methods/closure/large_closure.py` 用 canonical facts + annotated QA 的 schema bank 生成：
+`large_closure.py --build --admit` 的实际产出（2026-12-03）：
 
 | 指标 | 值 |
 |---|---|
-| current DAG derived | 77 |
-| new candidates | 745 |
-| derived total | **822** |
-| C_k = K_f 400 + derived | **1222 = 3.06× K_f**（derived 2.06×） |
-| 作者覆盖 | **20/20** |
-| depth-1 / depth-2 | 100 / **645** |
-| 每人候选数 | 16–61（basil 61，raven 16） |
+| build | roots 104；new 713；skipped 32；held-out 182 |
+| admit（θ0 RD≥0.10） | **kept 432/531（81.4%）** |
+| derived | **509**（77 current + 432）= **1.27× K_f** |
+| C_k | **909 = 2.27× K_f** |
+| 作者 / depth | 20/20；depth-1 45 / **depth-2 387** |
+| T4 | 182（`book_mother` 31 + `city_award_q` 15 + `award_gender_q` 6 + 20%）；base RD 0.212 |
+| S 门 | **PASS** |
 
-- 主 schema：book→author→{country/city/award/gender/father/mother}（42/40/42/13/42/35）、award→author→{country/city/genre/gender/parents}（19/19/20/6/38）、city/country/genre→author→{…}、multi（city+genre→author 等）。
-- **S 门：候选层 PASS**（derived 822 ≥400，C_k 1222 ≥600）。**但这不是最终判定**：822 是候选，必须过 θ0 admit（RD ≥0.10）才是可训练集；若 admit 后 <400，S 门仍失败，按计划转 MINIMAL。
-- D14/D15 记录：world_facts/real_authors 不覆盖合成作者（不能当 bridge）；forget01/05 是 forget10 子集（不能当独立扩样）。大闭包靠组合模板，不靠 bridge。
+- 主 schema kept：book_city 26、book_country 26、book_father 27、book_award 23、book_genre 6、book_author 6、award_genre 15、award_author 4、award_country_q 15、award_father_q 16、award_genre_author 16、city_genre_author 14、country_award_author 10。
+- admit 后 2-hop 占 **387/432 = 89.6%**，不是"只剩 1-hop"；depth-2 机制有实际训练量。
+- T4 base RD **0.212**（低于预注册的"探针不太难"线 0.5），说明 held-out 2 跳偏难；T4 的 40% 判据仍可测（0.212→≤0.127），但需要在 T1 后看。
+- 50 条 audit sample：gold 答案 50/50 都在 `gold_claim` 内（build 的 `_contains` 检查）；少数 reverse/multi 的 `gold_claim` 是"答案来源"而非"问题前提来源"（前提在 `path_item_ids` 的 root 里），属 provenance 展示问题，不是错金标；另有 "a astronaut" 之类冠词小瑕疵，T1 可修。
+- D14/D15 记录：world_facts/real_authors 不覆盖合成作者；forget01/05 是 forget10 子集。大闭包靠组合模板，不靠 bridge。
 
 ### 13.3 下一步
 
-1. **full build + admit + held-out**：为 822 候选建 roots（award/parents/gender/series）与 `gold_claim`；θ0 admit（RD≥0.10）；按整 schema + 20% 划 held-out（T4）；输出 `forget10_large_train.jsonl`/`forget10_large_t4.jsonl` + stats + 50 条 audit sample。
-2. **k-step/多前提训练**：`chain_rd_steps`/`mono_loss_path`；`path_item_ids`；depth-2 2 chains + 3 retains/384；matched **claim-only** 控制；K_f/matched/T2/T1/T3 arms。
-3. **T4/多 seed**：held-out 2 跳上 T1 vs base 泄漏下降 ≥40%；T3/K_f 补 seed 2002；forget05 方向检查。
-4. **通过标准**：见 plan §0 的 S/C/O/T4/R/B 六门；至少 4/6 才算"大闭包机制有效"。
+1. **T1 k-step/多前提训练**：`chain_rd_steps`/`mono_loss_path`；`path_item_ids`；depth-2 2 chains + 3 retains/384；neutral matched（world_facts/real_authors，D16）；retain50；depth-1 回归 + depth-2 smoke。
+2. **T2 arms**：K_f / neutral matched / T2 / T1 / T3 × seed 1001/2002；eval 大闭包 train+T4。
+3. **T3**：T4 的 T1/base ≥40%、T1<T2；多 seed/forget05/retain50/90。
+4. **判定**：plan §0 的 S/C/O/T4/R/B 六门，4/6 才算"大闭包机制有效"。
 
-**当前结论**：P0 解决了上一轮最脆的对照混淆——**目标集特异成立**（T2 在 matched 之上再降 35.4 点，retain 反而更好）；P1 的候选规模足够（822），但 admit 后的可训练规模才是最终 S 门。大闭包机制尚未训练，不能提前写"有效"。
+**当前结论**：S 门已过（509 derived / 909 C_k / 20 作者 / depth-2 387）；大闭包**可训练规模成立**。P0 的目标集特异 + P1 的规模都已站住；剩下的关键是 T1/T2/T4 的训练验证，不能提前写"有效"。
 
 
