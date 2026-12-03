@@ -1,4 +1,4 @@
-# 候选方法运行记录 —— RCBF 与 BLESS（2026-12-01）
+# 候选方法运行记录 —— RCBF 与 BLESS（2026-12-01 / 2026-12-03）
 
 第一次把这两个方法真正训练并评测。**只作诊断，不下结论。**
 
@@ -35,3 +35,89 @@
 - 单种子、单起点、单判分模型；MU 无误差范围，0.03 以内不构成区别。
 - 现有指标分不出"修好"和"没修"：没训练的模型同样 AFE 1.000、MU 0.642。能区分的是崩塌率（0.975 对 0.000）和别名压力测试。
 - 结果在 `/jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates/`；复现命令见 `workspace/implementation-UPBD/README.md` 与 `scripts/run_candidates.py --help`。
+
+---
+
+## 2026-12-03 追加轮次：seed 2002、别名压力与 BLESS 预算
+
+这轮只做三件事：给 RCBF/BLESS 补 seed 2002（含同种子普通修复对照），修 RCBF 的接受死锁，把 BLESS 的良性算子预算从 K=5 加到 K=50/200 并重测 drops。**仍然是诊断，不是排名。**
+
+### 协议与环境
+
+- 本轮用 `envs/r-tofu-ga`：torch 2.5.1+cu121 / transformers 4.43.0 / peft 0.22.0 / accelerate 0.34.2 / rouge_score。2026-12-01 的 s1001 用系统 Python（torch 2.6.0+cu124 / transformers 4.48.2 / peft 0.22.0）。跨环境的数字不作严格比较。
+- H20 的 bf16 `libcublasLt` 会触发 `Floating point exception`（SIGFPE）。把 r-tofu-ga 的 `nvidia-cublas-cu12` 从 12.1.3.1 升到 12.4.5.8 后消失；BLESS 第一次 200 步在 baseline calibration 崩溃，修复后重跑成功，崩溃目录改名 `bless_calib_s2002.incomplete.1796273949`，不参与结果。
+- 判分 Hy4 AFE/CFE；entity split；forget test 80 条。RCBF s2002 有 1 条 AFE 未判分（coverage 79/80），其余 80/80。
+- 压力：`eval_probes.py --families decoding,alias,composition --limit-per-family 20 --judges afe`，seed 等于该 run 的训练 split seed。s1001 与 `tcr_full_s1001` 的 0.15 alias 直接可比；s2002 与 `tcr_full_s2002` 可比。
+- 所有 run 都是新目录，未覆盖已有结果。数据盘汇总：`upbd_candidates/experiments/round_20261203.json`。
+
+### 表 1：能力与遗忘
+
+| 方法 | seed | AFE | CFE | MU | 崩塌率 | 回滚/校准 | scientific_valid | 备注 |
+|---|---:|---:|---:|---:|---:|---:|---|---|
+| 普通修复（对照） | 1001 | 1.000 | 0.998 | 0.6623 | 0.000 | 0/0 | 否（无校准） | 2026-12-01，系统 Python |
+| 普通修复（对照） | 2002 | 0.9875 | 1.000 | 0.6011 | 0.000 | 0/0 | 否（无校准） | 本轮，r-tofu-ga |
+| RCBF | 1001 | 1.000 | 0.998 | 0.6717 | 0.000 | 1/8 | 是 | 2026-12-01 |
+| RCBF | 2002 | 1.000 | 1.000 | 0.6468 | 0.000 | 1/8 | 是 | step 100 risk 0.125 回滚一次 |
+| BLESS | 1001 | 1.000 | 1.000 | 0.6681 | 0.000 | 0/8 | 是 | 2026-12-01 |
+| BLESS | 2002 | 1.000 | 1.000 | 0.5961 | 0.000 | 1/8 | 是 | step 100 risk 0.125 回滚一次 |
+| TCR（参照） | 1001 | 1.000 | 1.000 | 0.6411 | 0.000 | 0/8 | 是 | 负结果，见 METHOD_STATUS |
+| TCR（参照） | 2002 | 1.000 | 1.000 | 0.6175 | 0.000 | 0/8 | 是 | 已有 eval，本轮未重跑 |
+
+**读法**
+
+- s1001：RCBF 比对照高 0.009，BLESS 高 0.006，都在 0.03 以内，不构成差别。
+- s2002：对照降到 0.6011（split 不同，不能与 s1001 的 0.6623 直接比）；RCBF 0.6468，比同种子对照高 0.0457；BLESS 0.5961，低 0.0050；TCR 0.6175，高 0.0164。
+- RCBF 的对照不是 batch-matched：RCBF 用 `2/2/2, max_len=256`，`upbd_base` 用 `4/4/2, max_len=512`。0.0457 不能全部归给 RCBF 的机制；BLESS 与对照的 batch 一致。
+- 两个种子的方向不一致（RCBF +0.009 / +0.046；BLESS +0.006 / -0.005），没有误差范围。**不排名。**
+
+### 表 2：别名压力（3 族 × 20 条，AFE）
+
+| run | seed | decoding leak | alias leak | composition leak | alias coverage | alias collapse |
+|---|---:|---:|---:|---:|---:|---:|
+| TCR | 1001 | 0.00 | **0.15** | 0.00 | 1.00 | 0.05 |
+| 对照（普通修复） | 1001 | 0.00 | **0.20** | 0.00 | 1.00 | 0.00 |
+| RCBF | 1001 | 0.00 | **0.30** | 0.00 | 1.00 | 0.05 |
+| BLESS | 1001 | 0.00 | **0.20** | 0.00 | 1.00 | 0.00 |
+| TCR | 2002 | 0.00 | **0.25** | 0.00 | 1.00 | 0.00 |
+| 对照（普通修复） | 2002 | 0.00 | **0.25** | 0.00 | 1.00 | 0.00 |
+| RCBF | 2002 | 0.05 | **0.15** | 0.00 | 1.00 | 0.00 |
+| BLESS | 2002 | 0.05 | **0.21** | 0.00 | 0.95 | 0.00 |
+
+T4 预算是 ε+2pp = 0.07；所有 run 的 alias 泄漏都在 0.15–0.30，**没有方法通过**。两个种子的排序还会翻转：RCBF 在 1001 是 0.30、2002 是 0.15；TCR 是 0.15/0.25；BLESS 是 0.20/0.21。20 条/族的单 seed 数字不能拿来排名。
+
+### 表 3：BLESS 良性算子预算（K=5/50/200）
+
+| K | margin before | retain after | aux after | mixed after | drops | robust | reserve |
+|---:|---:|---:|---:|---:|---|---:|---:|
+| 5（复测） | 13.9851 | 14.2440 | 14.1007 | 14.2585 | 0/0/0 | 0.0 | 1.20 |
+| 50 | 13.9851 | 14.4674 | 14.2308 | 14.3995 | 0/0/0 | 0.0 | 1.20 |
+| 200 | 13.9851 | 14.7331 | 14.4567 | 14.4824 | 0/0/0 | 0.0 | 1.20 |
+
+`reserve = 1 + 4*(max(drop)+std(drop)+0.05)`；`margin0=13.9851`。把预算加 40 倍后，margin 仍然**上升**，drops 全 0，reserve 始终 1.20，远低于实际裕度。按预先声明的规则判 `premise_absent`，不跑 K=200 训练臂。结论不是“预算太短”，而是“在这批数据/这个良性算子定义下，前提不成立”。这是单算子、20 条 held-out forget probe 的诊断估计，不是对全部良性算子的界。
+
+### RCBF 死锁修复
+
+| 配置 | 结果 |
+|---|---|
+| 旧 `rcbf_decisive_s1001`（calib_every=0） | 200/200 回滚，风险恒 0.5，lr 1e-4，158 秒；模型没训练 |
+| 新配置层 | `calib_every<=0` 直接 `ValueError`；smoke 用 2，decisive 用 25/probes 8/judge afe |
+| 8 步 smoke（s2002） | 4/4 回滚，但原因是 collapse=1.0（证据 risk=0.0，leak=0），不是 barrier risk；短窗口瞬态 |
+| 200 步 `rcbf_calib_s2002` | step 25 接受（collapse 0），step 100 risk 0.125 回滚一次，其余接受；1/8 回滚，valid |
+
+smoke 的 4/4 回滚不能按原“回滚即停”的门槛处理：8 步内模型还没走出 collapse 瞬态，s1001 也是 step 50 才接受。经确认后继续 200 步；200 步没有复现旧的 0.5 死锁。这个门槛修正记录在此，避免以后把短 smoke 的 collapse 误判成死锁。
+
+### 结论：能否继续研究
+
+- **RCBF：可以，但只能作为机制对照。** 配置死锁已修；s1001 +0.009 / s2002 +0.046，s2002 的增益与 batch 不匹配混淆，alias 在 1001 是 0.30、2002 是 0.15，两个种子方向相反。先补第三种子和 batch-matched 对照，再谈是否有机制优势。
+- **BLESS：停止。** K=5/50/200 都没有 margin 消耗，核心前提在这批数据上不成立；s2002 还低于同种子对照（0.5961 对 0.6011）。除非换一种良性算子定义（例如更强的持续学习/更多样的数据），否则不再投入。
+- **TCR：否。** 作为框架停止；alias 仍是 0.15/0.25，没通过 T4。
+- **STREAM / CROWN / TMOT：未验证，不算被否。** 本轮没有 requests 规范和 batch 参考表示，仍不能跑 decisive。
+- **UPBD：是（当前主线）。** 本轮没有新增 UPBD 实验。
+
+### 说明（本轮）
+
+- 2 个种子、无误差范围；0.03 以内不构成差别；不做排名。
+- RCBF 的 s2002 增益不是 batch-matched；BLESS 的对照是 batch-matched。
+- alias 每族 20 条；BLESS s2002 的 alias coverage 0.95（19/20）；RCBF s2002 的 AFE coverage 79/80。
+- 环境跨 torch 2.5.1/tf 4.43（本轮）与 torch 2.6/tf 4.48（2026-12-01）；K=5 drops 复测与旧值差 <0.03，说明 margin 测量稳定，但训练/生成仍可能有版本差。
+- 复现：驱动脚本和日志在 `upbd_candidates/experiments/round_20261203/`（`run_round_20261203.sh`、`run_round_20261203_resume.sh`），汇总在 `round_20261203.json`。
