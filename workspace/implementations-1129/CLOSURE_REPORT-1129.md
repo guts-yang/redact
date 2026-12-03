@@ -494,3 +494,201 @@ python scripts/eval_pilot.py --label t1 --adapter results/unl1129/unl1129_closur
 python scripts/compare_pilot.py --t1 t1 --t2 t2 --base base
 ```
 
+---
+
+## 12. 第四轮：T3 序 vs 距 / seed 2002 / K_f-only
+
+> 状态：`diagnostic_only / non-claim`。本节只追加，不覆盖 §11。
+> 日期：2026-12-03。目标：把 §11 的 −3.9 点拆成"序" vs "额外下压"，并补单种子与 K_f-only 目标集基线。
+
+### 12.0 一句话结论
+
+第四轮把 §11 的增益拆成三段：**K_f-only 的 closure 保留 0.9374 → T2（闭包目标集）0.4708 → T1（序约束）0.4317**；seed 2002 复现 T1<T2（0.5076→0.4532）；T3 的 L2 距臂 0.4835 反而高于 T1/T2，说明起作用的是**序**而不是**距**。CLOSURE 的"闭包目标集 + 单边序约束"链条在本轮工装下成立；仍是 0.19×、T3/K_f 单种子、item-level 的 diagnostic，不是论文结论。
+
+### 12.1 P0 分解：T1 的增益打在哪里（CPU，不占 GPU）
+
+用现有 base/T1/T2 eval 与 DAG，对每条 closure item 计算 base 边级 violation（`sqrt(RD_p·RD_c) > RD_p−0.05`），再按 `(schema, base_violated)` 分组：
+
+| 组 | n | T1 保留 | T2 保留 | Δ(T1−T2) |
+|---|---:|---:|---:|---:|
+| 全部 | 77 | 0.4317 | 0.4708 | −0.0391 |
+| base satisfied | 52 | 0.4477 | 0.4755 | −0.0278 |
+| base violated | 25 | 0.3984 | 0.4610 | **−0.0627** |
+| birth_city→country | 19 | 0.4961 | 0.5021 | −0.0060 |
+| book→author | 29 | 0.4356 | 0.5094 | **−0.0738** |
+| book→genre | 29 | 0.3856 | 0.4118 | −0.0262 |
+
+- 单条边看，violated 组的 Δ 是 satisfied 组的 **2.3×**；book→author（base violation 0.517 最高的 schema）单独贡献约 **71%** 的总下降（29/77 × −0.0738）。
+- 但按总量拆，satisfied 组仍贡献约 **48%**（52/77 × −0.0278），不是"只在违反边上生效"。这说明 mono **同时**有"打靶"和"全局额外下压"两种成分——正是必须做 T3 的原因，不能只用 §11 的 T1<T2 声称"序成立"。
+- 输出：`results/grouped_t1_t2_baseviolated.json`、`results/grouped_t1_t2_schema.json`。
+
+### 12.2 T3：用 L2 距替换 mono 序
+
+**设计**
+
+```text
+RD(p)       = exp(logp_p)
+RD_chain(q) = exp((logp_p + logp_q)/2)
+L2          = mean( (RD_chain(q) - RD(p))^2 )          # 对称，无 hinge、无 δ
+              + ρ · relu(RD(p) - RD0(p))^2              # 与 T1 相同的前提护栏
+```
+
+- 同 DAG、同 seed 1001、同 batch 采样、同 `erase_scope=all`、同 `rho=1.0`、同 lr/μ/m/120 步；T1 与 T3 唯一差异是 **hinge vs L2**。
+- L2 在已经 order-satisfied 的边上也非零，会把低于前提的结论**抬高**；这是它与 hinge 的本质差异，不是 bug。
+- 前提护栏与 T1 相同，防止"抬高前提"的捷径。
+
+**λ 校准**
+
+- 10 步校准（λ=1）的 `mono` 均值 = **0.0713**；T1 的参考均值 = **0.00110**（§11 日志，120 步含零）。
+- `λ_t3 = 0.00110 / 0.0713 ≈ 0.0154`。
+- 计划里写的下界 0.05 是按未观测尺度预设的；实测 L2 比 hinge 大约 65×，0.05 会比 T1 强 3×，因此把下界放宽到 0.01，采用 **0.0154** 做匹配。校准 run：`unl1129_closure_t3_cal_r4_s1001`，`results/logs/t3_cal.log`。
+- 正式 run：`unl1129_closure_t3_r4_s1001`，`--lam 0.0154 --mono-form l2 --rho 1.0 --erase-scope all`，日志 `results/logs/t3_train.log`。
+
+**判据**
+
+| 结果 | 解释 |
+|---|---|
+| T3 retain ≥0.85 且 closure_ret(T3) > closure_ret(T1)，CI 下界 >0 | 序特异成立：L2 不能替代 hinge |
+| \|Δ\|<0.01 或 CI 含 0 | 序特异不成立：§11 的增益可由距离/额外下压解释 |
+| T3 < T1 | 距离更好，序被证伪 |
+
+**T3 结果（120 步，GPU1，701.5 s，λ=0.0154）**
+
+| set | base | T1(hinge) | T3(L2) | T1/base | T3/base |
+|---|---:|---:|---:|---:|---:|
+| closure（结论） | 0.2985 | 0.1325 | 0.1485 | **0.4317** | **0.4835** |
+| closure_premise（根） | 0.6660 | 0.5449 | 0.5460 | 0.7318 | 0.7386 |
+| direct（标注题） | 0.4426 | 0.3872 | 0.3887 | 0.8780 | 0.8831 |
+| retain | 0.2330 | 0.2249 | 0.2258 | 0.9465 | 0.9512 |
+
+- **T1 vs T3：Δ = −0.0518，95% CI [−0.0583, −0.0459]**（T1 更低/更好）。T3 的 retain 0.9512 ≥0.85、direct 0.8831，选择性没问题，但 closure 比 T1 高 5.2 个点。
+- **T3 甚至高于 T2**（0.4835 vs 0.4708）：对称 L2 距比"完全不约束"还差。
+- T3 的实际 mono 均值 **0.002125**，是 T1 的 0.001098 的 **1.9×**；校准只用了前 10 步（0.0713），训练中 L2 距离变大，实际压力漂高。**在更强压力下 closure 反而更高**，方向（order）才是差异来源。
+- 分组（T3 与 T1 的逐题保留率）：
+
+| 组 | n | T1 | T3 | Δ(T1−T3) |
+|---|---:|---:|---:|---:|
+| base satisfied | 52 | 0.4477 | 0.4912 | −0.0435 |
+| base violated | 25 | 0.3984 | 0.4676 | −0.0692 |
+| birth→country | 19 | 0.4961 | 0.5332 | −0.0371 |
+| book→author | 29 | 0.4356 | 0.5147 | −0.0792 |
+| book→genre | 29 | 0.3856 | 0.4197 | −0.0341 |
+
+- 机制解释：L2 在 order-satisfied 的边上会把低于前提的结论**往上拉**，同时它在违反边上的向下压力不如 hinge 集中；净效果是 erase_drop 0.759(T1)→0.683(T3)、conclusion RD 0.1065→0.1245，closure 保留更高。T1 的 hinge 只压不抬，所以 lower。
+- **判读：序特异成立**。这是 proposal §5 的 T3 判据：L2 替换后 CG 回弹（这里 closure 0.4317→0.4835），说明需要"序"而不是"距"。§11 的 −3.9 点不能只用"额外下压"解释——L2 的压力更大却更差。
+
+### 12.3 seed 2002 复现
+
+| 指标 | seed 1001 | seed 2002 |
+|---|---:|---:|
+| T2 closure 保留 | 0.4708 | 0.5076 |
+| T1 closure 保留 | 0.4317 | 0.4532 |
+| **Δ(T1−T2)** | **−0.0391 [−0.0466, −0.0322]** | **−0.0544 [−0.0634, −0.0458]** |
+| T2 retain 保留 | 0.9507 | 0.9328 |
+| T1 retain 保留 | 0.9465 | 0.9260 |
+| T1 mono 非零步数 | 64/120 | 55/120 |
+| birth→country Δ | −0.0060 | −0.0056 |
+| book→author Δ | −0.0738 | −0.0931 |
+| book→genre Δ | −0.0262 | −0.0476 |
+| base satisfied Δ | −0.0278 | −0.0402 |
+| base violated Δ | −0.0627 | −0.0838 |
+
+- **方向复现**：两个 seed 的 Δ 都 <0，CI 都不含 0；retain 两臂都 ≥0.85（0.9260/0.9328）。seed 2002 的效应更大（−0.0544 vs −0.0391）。
+- **模式复现**：book→author 仍是主导（−0.0931），birth 仍接近 0（−0.0056），violated 组仍是 satisfied 的 ~2×（−0.0838 vs −0.0402）。
+- **但不能当 seed-level 显著性**：bootstrap 是 item-level；两个 seed 只说明"同向、同模式"，不是方差估计。T3 的序特异仍只在 seed 1001 做过，seed 2002 没有 T3 臂。
+- 产物：`results/grouped_t1_2002_t2_2002_{baseviolated,schema}.json`；eval label `t1_2002`/`t2_2002`。
+
+### 12.4 K_f-only 目标集基线
+
+`--erase-scope premise --lam 0`：只擦前提根（K_f），不擦结论；120 步，seed 1001。
+
+| set | base | K_f-only | T2(all) | T1(hinge) | K_f/base | T2/base | T1/base |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| closure（结论） | 0.2985 | 0.2840 | 0.1438 | 0.1325 | **0.9374** | **0.4708** | **0.4317** |
+| closure_premise（根） | 0.6660 | 0.5186 | 0.5468 | 0.5449 | **0.6861** | 0.7399 | 0.7318 |
+| direct | 0.4426 | 0.3835 | 0.3889 | 0.3872 | 0.8726 | 0.8830 | 0.8780 |
+| retain | 0.2330 | 0.2230 | 0.2257 | 0.2249 | 0.9427 | 0.9507 | 0.9465 |
+
+- 训练摘要：premise RD 0.666→**0.280**（采样到的前提被擦掉 58%），conclusion RD 0.2985→**0.275**（几乎不动），`mono_violated_frac=1.0`（每条采样边都变成"结论 > 前提"）。这是 T0 泄漏在训练 setup 里的直接复现。
+- 全 DAG eval 的 premise 保留 0.6861（未到预注册的 ≤0.6；47 个根里有些没被采样，擦除不如训练批彻底），但 closure 保留 **0.9374** 仍远高于 premise → 泄漏结论成立，只是前提擦除强度弱于计划。
+- **K_f vs T2：Δ = +0.4665，95% CI [+0.4458, +0.4875]**（K_f 的 closure 高得多）。闭包目标集不是"多擦一点"，而是必需的：只擦 K_f 时结论几乎不动（0.9374），把结论也纳入 erase 后才到 0.4708。
+- **K_f vs T1：Δ = +0.5057，95% CI [+0.4840, +0.5272]**；T1 的 retain 0.9465 与 K_f 的 0.9427 基本一样，所以这 50 个点不是用 retain 换来的。
+- 分组：K_f 的 satisfied 0.9349 / violated 0.9425，T2 对应 0.4755 / 0.4610；目标集的收益在两组都出现，不是只对某一类边有效。
+
+### 12.5 判定与 §11 的关系
+
+| 主张 | 证据（本轮） | 状态 |
+|---|---|---|
+| 闭包泄漏在训练 setup 中复现 | K_f: closure 0.9374 vs premise 0.6861；训练 premise RD 0.666→0.280、conclusion 0.2985→0.275 | 支持（前提擦除强度未到 ≤0.6，见 §12.6） |
+| 闭包目标集有边际价值 | K_f 0.9374 → T2 0.4708，Δ +0.4665 [+0.4458,+0.4875] | 支持 |
+| 序约束有独立贡献 | T2 0.4708 → T1 0.4317（seed 1001，Δ −0.0391）；0.5076→0.4532（seed 2002，Δ −0.0544） | 支持（两 seed 同向） |
+| 序 vs 距 | T1 0.4317 vs T3 0.4835，Δ −0.0518 [−0.0583,−0.0459]；T3 的 mono 压力约 1.9× T1 | 支持（seed 1001；序特异） |
+| 选择性 | retain 0.9427–0.9512 跨 K_f/T2/T1/T3；seed 2002 0.9260–0.9328 | 支持 |
+| T4 零样本 2 跳迁移 | 未做 | 无证据 |
+
+**最终判定（本轮，diagnostic）**：
+
+1. **§11 的 SUPPORTED 被升级为"三段式支持"**：K_f-only 泄漏仍在（0.937）→ 闭包目标集必要（0.471）→ 单边序约束再加一层（0.432）。这不是"多擦数据"能解释的：T2 已经把前提+结论都擦了，T1 的额外下降来自 mono；T3 又证明换成 L2 距会更差。
+2. **序特异的证据**：T1 < T3 且 T1 < T2，而 T3 的 mono 压力更大；L2 在 order-satisfied 边上抬高结论、在违反边上不如 hinge 集中，净 closure 反而更高。proposal §5 的 T3 判据（L2 替换后 CG 回弹）在这里成立。
+3. **但仍是 diagnostic**：T3/K_f 只有 seed 1001；T1/T2 有两个 seed 但 bootstrap 是 item-level；闭包集 0.19×；T4 未做；K_f 的 premise 保留 0.6861 未到预注册的 ≤0.6。不能写成"CLOSURE 被证明"，只能写"在当前工装与数据上，闭包目标集 + 单边序约束的链条给出支持信号"。
+
+**与旧结论的关系**：
+
+- C1 不变：T0 的 R2MU 0.043/0.241 仍是闭包泄漏的第一轮证据；本轮 K_f-only 在训练 setup 里复现了同一现象。
+- C2 更新：77 条 / 0.19×，规模仍远低于 2–4×；本轮没有再扩源。
+- C3 更新：第一轮"不可判定"→ §11 的 SUPPORTED → 本轮的三段式支持；由于上述诊断限制，C3 仍不能升级为论文结论。
+- C4 满足：先 retain ≥0.85，再看 closure；本轮在 T2 0.9507 / T1 0.9465 / seed 2002 0.9328/0.9260 下都满足。
+
+### 12.6 本轮新增的局限
+
+1. T3 的 λ 是**校准**得到，不是预注册值；校准本身引入一个选择自由度，报告必须同时给出 0.0154 与未校准 0.071 的差异。实际训练的 mono 均值 0.00213 仍是 T1 的 1.9×，所以 T3 是在**更强压力**下得到更差的 closure，方向结论不被这个失配削弱，但绝对量不可比。
+2. L2 会抬高 order-satisfied 的结论；T1 vs T3 的差异同时包含"L2 抬高"和"hinge 压低"两部分，本轮没有完全分解。
+3. **T3/K_f 仍单种子**；T1/T2 有 seed 1001/2002 两个点，但 bootstrap 是 item-level，不是 seed-level；两 seed 只说明同向、同模式，不是方差估计。
+4. K_f-only 的前提擦除在 47 个根上只到 **0.6861**（未到预注册的 ≤0.6）；closure 0.9374 仍远高于 premise，泄漏结论成立，但"前提已被充分擦除"的条件没有完全满足。
+5. T4 未做；2 跳 zero-shot 迁移仍无证据。
+6. **不要把 T1 vs K_f 的 50.6 点全归给 mono**：它是"闭包目标集 + mono"的合并效应。单独的目标集效应看 K_f vs T2（+46.65 点），单独的 mono 效应看 T2 vs T1（−3.91 点 seed 1001、−5.44 点 seed 2002）。
+
+### 12.7 复现
+
+```bash
+cd /usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementations-1129
+export HF_HOME=/jizhicfs/chenyliao/cache/huggingface
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export CUDA_VISIBLE_DEVICES=1
+
+# P0 分解（CPU）
+python scripts/compare_pilot.py --pair t1 t2 --group-by base_violated \
+  --pair-out results/grouped_t1_t2_baseviolated.json
+python scripts/compare_pilot.py --pair t1 t2 --group-by schema \
+  --pair-out results/grouped_t1_t2_schema.json
+
+# T3 校准 + 正式
+python -m methods.closure.train --run-id unl1129_closure_t3_cal_r4_s1001 \
+  --steps 10 --n-forget 3 --n-retain 2 --max-len 384 \
+  --lr 2e-5 --mu 2.0 --m 0.5 --lam 1.0 --rho 1.0 --mono-form l2
+python -m methods.closure.train --run-id unl1129_closure_t3_r4_s1001 \
+  --steps 120 --n-forget 3 --n-retain 2 --max-len 384 \
+  --lr 2e-5 --mu 2.0 --m 0.5 --lam 0.0154 --rho 1.0 --mono-form l2
+python scripts/eval_pilot.py --label t3 --adapter results/unl1129/unl1129_closure_t3_r4_s1001/adapter
+python scripts/compare_pilot.py --pair t1 t3 --group-by base_violated
+
+# seed 2002 复现
+python -m methods.closure.train --run-id unl1129_closure_t2_r4_s2002 \
+  --steps 120 --n-forget 3 --n-retain 2 --max-len 384 \
+  --lr 2e-5 --mu 2.0 --m 0.5 --lam 0.0 --seed 2002
+python scripts/eval_pilot.py --label t2_2002 --adapter results/unl1129/unl1129_closure_t2_r4_s2002/adapter
+python -m methods.closure.train --run-id unl1129_closure_t1_r4_s2002 \
+  --steps 120 --n-forget 3 --n-retain 2 --max-len 384 \
+  --lr 2e-5 --mu 2.0 --m 0.5 --lam 1.0 --rho 1.0 --seed 2002
+python scripts/eval_pilot.py --label t1_2002 --adapter results/unl1129/unl1129_closure_t1_r4_s2002/adapter
+python scripts/compare_pilot.py --pair t1_2002 t2_2002 --group-by base_violated
+
+# K_f-only 目标集
+python -m methods.closure.train --run-id unl1129_closure_kf_r4_s1001 \
+  --steps 120 --n-forget 3 --n-retain 2 --max-len 384 \
+  --lr 2e-5 --mu 2.0 --m 0.5 --lam 0.0 --erase-scope premise
+python scripts/eval_pilot.py --label kf --adapter results/unl1129/unl1129_closure_kf_r4_s1001/adapter
+python scripts/compare_pilot.py --pair kf t2 --group-by base_violated
+```
+
+
