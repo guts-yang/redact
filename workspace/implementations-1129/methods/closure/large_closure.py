@@ -29,6 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 PKG = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PKG))
+sys.path.insert(0, str(PKG / "scripts"))  # probe_t0 / eval_pilot live in scripts/
 
 from methods.closure import edges  # noqa: E402
 import probe_t0  # noqa: E402
