@@ -97,6 +97,27 @@ class TrainConfig:
         validate_acceptance_evidence(self.method, self.calib_every)
 
 
+def apply_ablation(method, ablate: str) -> None:
+    """Fail closed when a plugin does not declare the requested ablation.
+
+    Writing an unknown value onto ``method.config`` used to succeed silently
+    (a plain dataclass accepts unread attributes), which turned
+    ``--ablate barrier`` into a no-op that still reported the barrier
+    diagnostics. Unsupported ablations now raise instead.
+    """
+    if not ablate:
+        return
+    supported = tuple(getattr(method, "supported_ablations", ()) or ())
+    if ablate not in supported:
+        raise ValueError(
+            f"method {getattr(method.spec, 'slug', method)!r} does not support "
+            f"--ablate {ablate!r}; supported: {sorted(supported) or 'none'}")
+    if not hasattr(method, "config"):
+        raise ValueError(
+            f"method {getattr(method.spec, 'slug', method)!r} has no config to ablate")
+    method.config.ablate = ablate
+
+
 def _entity_token_ids(tokenizer, rows: list[dict], device) -> list[int]:
     result = []
     for row in rows:
@@ -230,8 +251,7 @@ def run_train(cfg: TrainConfig) -> dict:
     model.train()
 
     method = load_method(cfg.method)
-    if cfg.ablate and hasattr(method, "config"):
-        method.config.ablate = cfg.ablate
+    apply_ablation(method, cfg.ablate)
     from upbd_impl.runtime.inputs import load_prepare_inputs, validate_decisive_inputs
     boundary, requests, extras = load_prepare_inputs(
         paths, hidden_dim=model.config.hidden_size, device=device)

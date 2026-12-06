@@ -94,6 +94,7 @@ def _zero(state: MethodState, key: str) -> dict:
 
 class TCR(BaseMethod):
     spec = MethodSpec("tcr", "IDEA_01_TCR", "Tri-layer contract repair")
+    supported_ablations = ("", "all", "random_basis", *CONTRACTS)
 
     def __init__(self, config: TCRConfig | None = None):
         self.config = config or TCRConfig()

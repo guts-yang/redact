@@ -12,6 +12,9 @@ from upbd_impl.contracts import (
 from upbd_impl.core.decisions import accept, rollback
 
 
+SUPPORTED_ABLATIONS = ("", "barrier")
+
+
 @dataclass
 class RCBFConfig:
     eta: float = 1.0
@@ -20,6 +23,14 @@ class RCBFConfig:
     lambda_safety: float = 0.1
     risk_budget: float = 0.05
     max_collapse: float = 0.05
+    ablate: str = ""
+
+    def __post_init__(self) -> None:
+        # Fail closed: an unknown ablation must never degrade into "barrier kept".
+        if self.ablate not in SUPPORTED_ABLATIONS:
+            raise ValueError(
+                f"unknown RCBF ablation: {self.ablate!r}; "
+                f"supported: {sorted(SUPPORTED_ABLATIONS)}")
 
 
 def barrier_scores(hidden: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
@@ -43,6 +54,7 @@ def invariance_violation(current: torch.Tensor, following: torch.Tensor,
 
 class RCBF(BaseMethod):
     spec = MethodSpec("rcbf", "IDEA_03_RCBF", "Robust control-barrier forgetting")
+    supported_ablations = SUPPORTED_ABLATIONS
 
     def __init__(self, config: RCBFConfig | None = None):
         self.config = config or RCBFConfig()
@@ -60,6 +72,24 @@ class RCBF(BaseMethod):
             raise ValueError("RCBF requires hidden states and NLL")
         if ctx.hidden.shape[1] < 2:
             raise ValueError("RCBF requires at least two sequence positions")
+        nll = ctx.nll.mean()
+        if self.config.ablate == "barrier":
+            # Barrier removed: the loss is the plain NLL on every step and the
+            # barrier diagnostics are neutralised. The acceptance gate is
+            # untouched, so calibration evidence still decides accept/rollback.
+            state.values["last_phase"] = "ablated"
+            zero = torch.zeros((), device=nll.device)
+            return LossOutput(loss=nll, diagnostics={
+                "nll": nll.detach(),
+                "rcbf_phase": zero,
+                "rcbf_violation": zero,
+                "rcbf_safety_loss": zero,
+                "rcbf_min_score": zero,
+                "rcbf_ablate": torch.tensor(1.0, device=nll.device),
+                "disclosure_risk": zero,
+                "utility": torch.sigmoid(-nll.detach()),
+                "collapse_rate": zero,
+            })
         weight = state.values["barrier_weight"]
         phase = "policy" if ctx.step % 2 == 0 else "barrier"
         hidden = ctx.hidden if phase == "policy" else ctx.hidden.detach()
@@ -67,7 +97,6 @@ class RCBF(BaseMethod):
         scores = barrier_scores(hidden, effective_weight)
         violation = invariance_violation(scores[:, :-1], scores[:, 1:], self.config.gamma).mean()
         safety = safety_loss(scores, self.config.eta)
-        nll = ctx.nll.mean()
         if phase == "policy":
             loss = nll + self.config.lambda_invariance * violation
         else:
