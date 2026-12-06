@@ -11,13 +11,16 @@ from upbd_impl.registry import get_spec, list_methods
 
 
 def _train_parser(subparsers) -> None:
-    parser = subparsers.add_parser("train")
+    # ``allow_abbrev=False``: argparse would otherwise resolve ``--lr`` to
+    # ``--lr-backoff`` and silently drop the learning-rate override.
+    parser = subparsers.add_parser("train", allow_abbrev=False)
     parser.add_argument("--method", required=True)
     parser.add_argument("--run-id", default="")
     parser.add_argument("--preset", choices=("smoke", "decisive"), default="smoke")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--steps", type=int)
+    parser.add_argument("--lr", type=float)
     parser.add_argument("--seed", type=int, default=1001)
     parser.add_argument("--split-seed", type=int)
     parser.add_argument("--max-len", type=int)
@@ -69,11 +72,11 @@ def _script_main(script_name: str, argv: list[str]) -> int:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="upbd_impl")
+    parser = argparse.ArgumentParser(prog="upbd_impl", allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("list")
+    sub.add_parser("list", allow_abbrev=False)
     _train_parser(sub)
-    evaluate = sub.add_parser("eval")
+    evaluate = sub.add_parser("eval", allow_abbrev=False)
     evaluate.add_argument("--run-dir", required=True)
     evaluate.add_argument("--stage", choices=("gpu", "cpu"), required=True)
     evaluate.add_argument("--num-examples", type=int, default=0)
@@ -82,7 +85,7 @@ def main(argv=None) -> int:
     evaluate.add_argument("--judges", choices=("both", "afe"), default="both")
     evaluate.add_argument("--max-per-entity", type=int, default=0)
     for name in ("boundary", "experiments"):
-        delegated = sub.add_parser(name)
+        delegated = sub.add_parser(name, allow_abbrev=False)
         delegated.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
 
@@ -111,6 +114,8 @@ def main(argv=None) -> int:
         })
         if args.steps is not None:
             config["steps"] = args.steps
+        if args.lr is not None:
+            config["lr"] = args.lr
         if args.max_len is not None:
             config["max_len"] = args.max_len
         if args.split_seed is not None:
