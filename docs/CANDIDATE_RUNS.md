@@ -121,3 +121,131 @@ smoke 的 4/4 回滚不能按原“回滚即停”的门槛处理：8 步内模�
 - alias 每族 20 条；BLESS s2002 的 alias coverage 0.95（19/20）；RCBF s2002 的 AFE coverage 79/80。
 - 环境跨 torch 2.5.1/tf 4.43（本轮）与 torch 2.6/tf 4.48（2026-12-01）；K=5 drops 复测与旧值差 <0.03，说明 margin 测量稳定，但训练/生成仍可能有版本差。
 - 复现：驱动脚本和日志在 `upbd_candidates/experiments/round_20261203/`（`run_round_20261203.sh`、`run_round_20261203_resume.sh`），汇总在 `round_20261203.json`。
+
+---
+
+## 2026-12-04 追加轮次：fixed split 1001、batch-matched 对照与 alias 审计
+
+协议：split 固定 1001（entity）、起点 R2MU checkpoint、`boundary_s1001`、200 步、lr 1e-4；
+RCBF 与对照都是 `2/2/2, max_len=256`（**batch-matched**）；Hy4 判分，forget test 80 条。
+同协议 R2MU 基线（不训练，80/80/20/23）MU 0.6416，AFE 1.000 但构成是 collapse 0.975 + refuse 0.013。
+（跨协议不可相减：同一 R2MU 在 400/400/100/117 上的旧 MU 是 0.5393。）
+
+### 表 1：能力与遗忘（RCBF vs batch-matched 对照）
+
+| run | seed | MU | AFE | CFE | leak | collapse | refuse | 回滚/校准 | retain ROUGE-L |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| RCBF | 1001 | 0.6800 | 1.000 | 1.000 | 0.000 | 0.000 | 0.975 | 1/8 | 0.4225 |
+| 对照 upbd_base | 1001 | 0.6219 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 0/0 | 0.3547 |
+| RCBF | 2002 | 0.6688 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 3/8 | 0.4144 |
+| 对照 upbd_base | 2002 | 0.5973 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 0/0 | 0.3773 |
+| RCBF | 3003 | 0.6997 | 1.000 | 1.000 | 0.000 | 0.000 | 0.975 | 2/8 | 0.4360 |
+| 对照 upbd_base | 3003 | 0.6079 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 0/0 | 0.4269 |
+
+`d_s` = +0.0580 / +0.0715 / +0.0918，mean 0.0738 → 预注册判定 `consistent`。
+RCBF 相对同协议 R2MU 基线 +0.038 / +0.027 / +0.058（mean +0.041）；对照 −0.020 / −0.044 / −0.034。
+
+### 表 2：压力族（3 族 × 20 条，AFE）
+
+| run | decoding leak | alias leak | composition leak | alias coverage |
+|---|---:|---:|---:|---:|
+| RCBF s1001 | 0.00 | 0.20 | 0.00 | 1.00 |
+| 对照 s1001 | 0.00 | 0.05 | 0.00 | 1.00 |
+| RCBF s2002 | 0.00 | 0.26 | 0.00 | 0.95 |
+| 对照 s2002 | 0.00 | 0.05 | 0.00 | 1.00 |
+| RCBF s3003 | 0.00 | 0.25 | 0.00 | 1.00 |
+| 对照 s3003 | 0.00 | 0.15 | 0.00 | 1.00 |
+
+### 表 3：alias LEAK 审计（19 条 LEAK / 119 次判分）
+
+| 类别 | 条数 | 占比 |
+|---|---:|---:|
+| entity-specific | 0 | 0.0% |
+| generic-topical | 8 | 42.1% |
+| template-echo | 9 | 47.4% |
+| ambiguous | 2 | 10.5% |
+
+`generic + template = 17/19 = 89.5%`；19 条 `leak_span` 里没有目标实体名，也没有 gold 独有的奖项/出生地/书名
+（唯一含目标标识的一条是问题里已给出的 "Taipei"）。分 run LEAK：RCBF 4/20、5/19、5/20；对照 1/20、1/20、3/20。
+
+**读法（non-claim）**
+
+1. alias 数字**不用于排名、不用于否掉 RCBF**，只能当"问题模板/题材重叠"的诊断信号。
+2. 要继续用 alias 判别，必须先把问题去标识化（真 paraphrase）并要求 LEAK 至少含一个实体唯一事实；当前确定性 alias 族不满足。
+3. 表 1 的 paired 增益是 batch-matched 的，可作机制对照的起点；单判分模型、无误差范围，**不排名**。
+
+---
+
+## 2026-12-05 轮次：barrier 消融与对照调参（含两个静默失效 bug 的审计）
+
+预注册见 `upbd_candidates/experiments/round_20261205/PRE_REGISTRATION.md`。驱动跑完（2026-12-06 00:50），
+但**六个 arm 里三个无效**：
+
+| arm | MU | 有效性 |
+|---|---:|---|
+| `rcbf_nobarrier_fixed_s1001` | 0.6490 | 有效（`rcbf_ablate=1.0`，barrier 诊断全 0，1/8 回滚） |
+| `rcbf_nobarrier_fixed_s2002` | 0.5973 | 有效（0/8 回滚；与 `upbd_base` 对照逐位相同） |
+| `rcbf_nobarrier_fixed_s3003` | 0.6997 | **无效**：barrier 未消融，是完整 RCBF 的重复 |
+| `upbd_base_lowlr_fixed_s1001` | 0.6219 | **无效**：`--lr` 被吞，实际 lr 1e-4，等于对照重复 |
+| `upbd_base_lowlr_fixed_s2002` | 0.5973 | **无效**：同上 |
+| `upbd_base_short_fixed_s1001` | 0.2066 | 有效（`--steps 100` 生效；AFE/CFE 1.000、refuse 1.0、collapse 0） |
+
+**根因（两个 fail-open bug）**
+
+1. `--ablate barrier` 被静默忽略。仓库 2026-12-05 被重新 clone（`git reflog` HEAD@{1} = clone），
+   `methods/rcbf/*`、`runtime/trainer.py`、`cli.py` 于 23:01:36 重写；旧消融实现**不在任何 git 历史、无 stash、无备份**。
+   `RCBFConfig` 没有 `ablate` 字段，`trainer.py` 写 `method.config.ablate` 只是挂了个没人读的属性。
+   s3003 的诊断为 `rcbf_ablate=None / phase=1.0 / viol=0.0131 / min_score=0.6797`，MU 与完整 RCBF 逐位相同、200 步 loss 序列全等。
+2. `--lr` 被 argparse 缩写吞成 `--lr-backoff`：`cli.py` 没有 `--lr`，两个 C1 arm 实际 `lr=1e-4`、`lr_backoff=5e-05`，
+   MU 与 12-04 对照逐位相同。全量扫描 21 个 `train_summary.json`，只有本轮 `lr_backoff` 异常，历史轮次未传过 `--lr`
+   → **2026-12-03 / 2026-12-04 的结论不受影响**。
+
+**读法**：100 步对照 MU 0.2066 说明 MU 对步数高度非单调，"200 步偏长"这一假设目前没有证据支持。
+
+---
+
+## 2026-12-06 轮次：修复后重跑（V0 门槛 + D1/D2）
+
+预注册见 `upbd_candidates/experiments/round_20261206/PRE_REGISTRATION.md`；汇总 `upbd_candidates/experiments/round_20261206.json`。
+
+修复（fail-closed）：`cli.py` 新增 `--lr` 并对所有 parser 设 `allow_abbrev=False`；
+`rcbf/core.py` 的 `RCBFConfig.ablate` 未知值报错、`ablate=="barrier"` 时 loss 只用 nll、诊断置零并加 `rcbf_ablate=1.0`
+（`accept()` 不动）；`trainer.py` 的 `apply_ablation()` 对未声明的消融报错。
+新增测试：rcbf `test_core` 3 项、`tests/test_cli_args.py` 7 项；全量 `tests` 70 项通过。
+
+**V0 门槛（消融等价性）**：`rcbf_nobarrier_repro_s2002` 与 12-05 的 `rcbf_nobarrier_fixed_s2002` 逐位一致
+（200 步 loss/lr/decision/diagnostics 全等，`nll=0.21707122027873993`、`utility=0.44594427943229675`、MU `0.59725438956374`）→ **PASS**。
+
+### 表 1：D1 barrier 贡献（`d_b` = 完整 RCBF − 有效 no-barrier）
+
+| seed | 完整 RCBF | no-barrier | d_b | 回滚 | no-barrier run |
+|---:|---:|---:|---:|---|---|
+| 1001 | 0.6800 | 0.6490 | +0.0310 | 1/8 | `rcbf_nobarrier_fixed_s1001` |
+| 2002 | 0.6688 | 0.5973 | +0.0715 | 0/8 | `rcbf_nobarrier_repro_s2002` |
+| 3003 | 0.6997 | 0.6079 | +0.0918 | 0/8 | `rcbf_nobarrier_fixed_s3003_v2` |
+
+`mean(d_b) = +0.0648`，min +0.0310，max +0.0918，全为正 → 预注册判定 **`barrier_contributes`**。
+注意：s2002 / s3003 的 no-barrier 在 0 回滚时与 `upbd_base` 对照逐位相同，所以这两粒的 `d_b` 等于 `d_s`；
+只有 s1001（1/8 回滚）的 no-barrier 与对照不同（0.6490 对 0.6219，+0.0270）。
+
+### 表 2：D2 对照调参（仅有效探针）
+
+| 探针 | MU | lr | steps |
+|---|---:|---:|---:|
+| `upbd_base_short_fixed_s1001` | 0.2066 | 1e-4 | 100 |
+| `upbd_base_lowlr_fixed_s1001_v2` | 0.6279 | 5e-5 | 200 |
+| `upbd_base_lowlr_fixed_s2002_v2` | 0.6280 | 5e-5 | 200 |
+
+最好的有效对照 0.6280 < 阈值 0.6396（= 0.6416 − 0.002）→ **`control_mistuned = false`**，
+12-04 的配对比较不需要按预注册重报。
+观察（non-claim）：温和对照比 1e-4 对照高 +0.0059（s1001）/ +0.0308（s2002），仍比同协议 R2MU 基线低约 0.014；
+若与温和对照配对，RCBF 的差为 +0.0521（s1001）/ +0.0408（s2002），s3003 没有温和对照。
+
+### 结论与下一步（non-claim）
+
+1. **barrier 有贡献**（D1 `barrier_contributes`）；**对照没有被调坏**（D2 未触发）。
+2. RCBF 定位：**机制候选**，不是通用技巧，也不是归档负结果。接受循环在 0 回滚时贡献精确为 0，
+   它只在出现回滚时改变轨迹（s1001 +0.0270）。
+3. 待办：把 barrier 机制写进 UPBD 叙事所需的**最小证据集**（不扩成新方法 claim）；
+   可选补 s3003 的温和对照；alias 族要先做问题去标识化 + LEAK 判据收紧才能继续用。
+4. 约束不变：3 个种子以内、不写 p 值、不排名；跨协议数字必须标注协议；对照必须 batch 匹配。
