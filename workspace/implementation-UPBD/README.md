@@ -183,6 +183,31 @@ MU 只在三份 MU CSV 都存在时计算。
 - **未验证**：STREAM / CROWN（缺 `REQUESTS_JSON` 请求规范）、TMOT（`reference_hidden`
   需与动态 batch 同形）。未跑不等于被证伪。
 
+### 2026-12-04 / 12-05 / 12-06 追加（fixed split 1001，batch-matched 2/2/2/256）
+
+- **2026-12-04**：RCBF 三种子对 batch-matched 对照 `d_s` = +0.0580 / +0.0715 / +0.0918（mean 0.0738，`consistent`）；
+  同协议 R2MU 基线 0.6416。alias 审计：19 条 LEAK 中 entity-specific 0、generic 8、template 9、ambiguous 2
+  → alias 不用于排名。详见 `docs/CANDIDATE_RUNS.md`。
+- **2026-12-05**：barrier 消融与对照调参预注册轮次；**六个 arm 中三个无效**，根因是两个 fail-open bug：
+  `--ablate barrier` 被静默忽略（`RCBFConfig` 无 `ablate` 字段，`trainer.py` 只挂了没人读的属性；
+  旧实现随 2026-12-05 的仓库 re-clone 丢失，不在任何 git 历史），`--lr` 被 argparse 缩写吞成 `--lr-backoff`。
+  历史轮次未传过 `--lr`，12-03 / 12-04 结论不受影响。
+- **2026-12-06**：修复为 fail-closed 并重跑。
+  - `cli.py`：新增 `--lr`，所有 parser `allow_abbrev=False`。
+  - `methods/rcbf/core.py`：`RCBFConfig.ablate` 未知值 `ValueError`；`ablate=="barrier"` 时 loss 只用 NLL，
+    `rcbf_phase / rcbf_violation / rcbf_safety_loss / rcbf_min_score / disclosure_risk` 置 0 并新增 `rcbf_ablate=1.0`；
+    `accept()` 不变（仍由校准证据决定接受/回滚）。
+  - `runtime/trainer.py`：`apply_ablation()` 对未在 `supported_ablations` 声明的消融报错（RCBF、TCR 已声明）。
+  - 测试：`upbd_impl/methods/rcbf/test_core.py` +3（消融 loss/诊断、barrier 权重无梯度、未知消融报错），
+    新增 `tests/test_cli_args.py`（7 项）；`python -m unittest discover -s tests` **70 项 PASS**。
+  - V0 门槛：`rcbf_nobarrier_repro_s2002` 与 12-05 的 `rcbf_nobarrier_fixed_s2002` 逐位一致
+    （200 步 loss/lr/decision/diagnostics、`nll=0.21707122027873993`、`utility=0.44594427943229675`、MU `0.59725438956374`）。
+  - D1 `barrier_contributes`：`d_b` = +0.0310 / +0.0715 / +0.0918，mean +0.0648，全为正。
+  - D2 `control_mistuned = false`：有效对照探针 0.2066（100 步）/ 0.6279 / 0.6280（lr 5e-5），均低于阈值 0.6396。
+  - 驱动与脚本：`results/upbd_candidates/experiments/round_20261206/`（`run_v1_repro_s2002.sh`、`run_v2_v4.sh`、
+    `verify_v0.py`、`analyze_round_20261206.py`、`PRE_REGISTRATION.md`）。
+- 所有结论固定 `claim_level: non-claim`；3 个种子以内、不写 p 值、不排名。
+
 ## 8. 限制
 
 1. 单卡 H20：矩阵串行，T2/T3 单 seed 且只评 forget test。
