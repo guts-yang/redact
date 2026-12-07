@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-07",
+  "auditor": "gpt-6-astra",
+  "reviewer_family": "openai",
+  "executor_model": "Tencent Hunyuan Hy",
+  "executor_family": "hunyuan",
+  "route_status": "native_cross_family",
+  "overall_verdict": "fail",
+  "integrity_status": "fail",
+  "phase_status": "BLOCKED",
+  "reviewer_model_source": "requested",
+  "independence_verified": "unverified",
+  "trace_path": ".aris/traces/experiment-audit/2026-12-07_run01/",
+  "checks": {
+    "gt_provenance": {
+      "status": "warn",
+      "details": "Dataset-backed references verified; judge records bound by path-derived UID and vendored dataset path incomplete."
+    },
+    "score_normalization": {
+      "status": "fail",
+      "details": "Token entropy divides by log2(generated token count); raw entropy/denominator not reported. Upstream convention, still meets explicit FAIL rule."
+    },
+    "result_existence": {
+      "status": "fail",
+      "details": "RCBF arithmetic, D2 disclosure, V0 and D1 reproduce. UPBD full CSVs are 400/400/100/117 with holdout=0, contradicting 80/80/20/23 manifest-test label; stale UPBD summary remains."
+    },
+    "dead_code": {
+      "status": "warn",
+      "details": "Headline metrics live; several tested helpers outside production; structure_valid_rate hard-coded to 1.0."
+    },
+    "scope": {
+      "status": "warn",
+      "details": "3 RCBF seeds, 2 UPBD full seeds, no repair-training holdout; stress entity coverage overstated; TCR layers unrun."
+    },
+    "eval_type": {
+      "status": "pass",
+      "details": "Classifications identifiable: real_gt, self_supervised_proxy, synthetic_proxy, simulation_only; no human eval."
+    }
+  },
+  "verified_pass_items": [
+    "s3003_control_mu_threshold_crossing",
+    "three_paired_differences",
+    "original_vs_posthoc_d2_disclosure",
+    "v0_and_d1_reproduction",
+    "asu_cf04_separation"
+  ],
+  "action_items": [
+    "correct UPBD full protocol to 400/400/100/117, holdout=0, training-prompt evaluation",
+    "remove or historicize stale MU 0.84/0.81 zero-leak/zero-collapse summary",
+    "label entropy normalization and hard-coded structure_valid_rate",
+    "correct stress entity coverage and qualify unrun TCR layers",
+    "reconcile stale completion records; keep gate BLOCKED"
+  ],
+  "claims": [
+    {"id": "rcbf_d2_rereport", "impact": "numerically supported; non-claim retained"},
+    {"id": "rcbf_d1", "impact": "supported; non-claim retained"},
+    {"id": "upbd_full", "impact": "protocol description unsupported; numbers reproduce; non-claim retained"},
+    {"id": "asu_cf04", "impact": "negative unchanged; not mixed"}
+  ],
+  "claim_upgrade_permitted": false
+}
