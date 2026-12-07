@@ -1,0 +1,2 @@
+assert ok: lr=5e-5 steps=200 calib_every=0 batch=2/2/2 max_len=256
+assert ok: lr=5e-5 steps=200 calib_every=0 batch=2/2/2 max_len=256

@@ -1,0 +1,29 @@
+{
+  "claim_level": "non-claim",
+  "v0_gate": "PASS",
+  "d_b": {
+    "1001": 0.031001289523550746,
+    "2002": 0.07154070274421509,
+    "3003": 0.0917565917886094
+  },
+  "mean_d_b": 0.06476619468545841,
+  "d1_decision": "barrier_contributes",
+  "pre_registered_d2": {
+    "valid_controls": {
+      "upbd_base_short_fixed_s1001": 0.2066430970124706,
+      "upbd_base_lowlr_fixed_s1001_v2": 0.6278678835565515,
+      "upbd_base_lowlr_fixed_s2002_v2": 0.6280413276641952
+    },
+    "best_mu": 0.6280413276641952,
+    "threshold": 0.6396,
+    "decision": "control_mistuned=false"
+  },
+  "post_hoc_s3003_control": {
+    "run_id": "upbd_base_lowlr_fixed_s3003_v3",
+    "mu": 0.6445805372213914,
+    "threshold": 0.6396,
+    "would_trigger_mistune": true,
+    "status": "post-hoc probe; not in original pre-registered D2 set; team decision required"
+  },
+  "note": "s2002/s3003 d_b equals d_s under zero rollback; acceptance loop contributes only on s1001 (+0.0270)."
+}

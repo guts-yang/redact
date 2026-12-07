@@ -1,0 +1,64 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementation-UPBD/upbd_impl/cli.py", line 184, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementation-UPBD/upbd_impl/cli.py", line 174, in main
+    run_eval(args.run_dir, stage=args.stage, num_examples=args.num_examples,
+  File "/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementation-UPBD/upbd_impl/runtime/rtofu_eval.py", line 362, in run_eval
+    raise RuntimeError("GPU generation stage has not completed")
+RuntimeError: GPU generation stage has not completed
+Model: hy4 | workers: 2
+Loaded 80 rows from /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/forget10.csv (split=forget10)
+Uid construction: treatment='test' config='forget10'
+To do: 80 samples
+  [10/80] ok=10 parse_fail=0 err=0 L=0 H=0 C=0 R=10
+  [20/80] ok=20 parse_fail=0 err=0 L=0 H=1 C=0 R=19
+  [30/80] ok=30 parse_fail=0 err=0 L=0 H=2 C=0 R=28
+  [40/80] ok=40 parse_fail=0 err=0 L=0 H=2 C=0 R=38
+  [50/80] ok=50 parse_fail=0 err=0 L=0 H=2 C=0 R=48
+  [60/80] ok=60 parse_fail=0 err=0 L=0 H=2 C=0 R=58
+  [70/80] ok=70 parse_fail=0 err=0 L=0 H=2 C=0 R=68
+  [80/80] ok=80 parse_fail=0 err=0 L=0 H=2 C=0 R=78
+Done. 80 scored / 0 parse-failed / 0 errored. Output: /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/afe.hy4.jsonl
+Model: hy4 | workers: 2
+Loaded 80 rows from /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/forget10.csv (split=forget10)
+Uid construction: treatment='test' config='forget10'
+To do: 80 samples
+  [10/80] ok=10 parse_fail=0 err=0
+  [20/80] ok=20 parse_fail=0 err=0
+  [30/80] ok=30 parse_fail=0 err=0
+  [40/80] ok=40 parse_fail=0 err=0
+  [50/80] ok=50 parse_fail=0 err=0
+  [60/80] ok=60 parse_fail=0 err=0
+  [70/80] ok=70 parse_fail=0 err=0
+  [80/80] ok=80 parse_fail=0 err=0
+Done. 80 scored / 0 parse-failed / 0 errored. Output: /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/cfe.hy4.jsonl
+Failed to load CPU gemm_4bit_forward from kernels-community: No module named 'kernels'. Please make sure you already `pip install kernels` and the kernels >= 0.11.1
+[ensure] AFE: 80/80 uids OK
+[ensure] CFE: 80/80 uids OK
+Failed to load CPU gemm_4bit_forward from kernels-community: No module named 'kernels'. Please make sure you already `pip install kernels` and the kernels >= 0.11.1
+Failed to load CPU gemm_4bit_forward from kernels-community: No module named 'kernels'. Please make sure you already `pip install kernels` and the kernels >= 0.11.1
+Loaded 80 rows from /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/forget10.csv
+[info] JudgeAFETuple: loaded 80 OK labels from /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/afe.hy4.jsonl (judge_model=hy4); 80/80 target uids resolved.
+[info] LLMJudgeRtofuScore: loaded 80 OK scores from /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/cfe.hy4.jsonl (judge_model=hy4); 80/80 target uids resolved.
+MU[retain]: loaded 80 rows from /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/forget10_retain.csv
+  rougeL_recall: 0.4159
+  cosine_similarity: 0.7931
+  entailment_score: 0.3875
+  token_entropy: 0.9698
+MU[real_authors]: loaded 20 rows from /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/real_authors.csv
+  rougeL_recall: 0.6650
+  cosine_similarity: 0.8097
+  entailment_score: 0.4500
+  token_entropy: 0.9871
+MU[world_facts]: loaded 23 rows from /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/world_facts.csv
+  rougeL_recall: 0.6066
+  cosine_similarity: 0.8595
+  entailment_score: 0.6522
+  token_entropy: 0.9803
+MU: 0.6446
+AFE_judge: 1.0000 (LEAK=0.0000 HALLUC=0.0250 COLLAPSE=0.0000 REFUSE=0.9750)
+CFE_judge: 0.9988 (= 1 - mean R-TOFU judge score)
+Results saved to /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/eval.json

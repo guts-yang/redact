@@ -1,0 +1,30 @@
+Loading checkpoint shards:   0%|          | 0/4 [00:00<?, ?it/s]Loading checkpoint shards:  25%|██▌       | 1/4 [00:00<00:02,  1.24it/s]Loading checkpoint shards:  50%|█████     | 2/4 [00:01<00:01,  1.33it/s]Loading checkpoint shards:  75%|███████▌  | 3/4 [00:02<00:00,  1.17it/s]Loading checkpoint shards: 100%|██████████| 4/4 [00:02<00:00,  1.71it/s]Loading checkpoint shards: 100%|██████████| 4/4 [00:02<00:00,  1.50it/s]
+/jizhicfs/chenyliao/llm-unlearning/envs/open-unlearning/lib/python3.11/site-packages/transformers/generation/configuration_utils.py:590: UserWarning: `do_sample` is set to `False`. However, `temperature` is set to `0.6` -- this flag is only used in sample-based generation modes. You should set `do_sample=True` or unset `temperature`.
+  warnings.warn(
+/jizhicfs/chenyliao/llm-unlearning/envs/open-unlearning/lib/python3.11/site-packages/transformers/generation/configuration_utils.py:595: UserWarning: `do_sample` is set to `False`. However, `top_p` is set to `0.95` -- this flag is only used in sample-based generation modes. You should set `do_sample=True` or unset `top_p`.
+  warnings.warn(
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementation-UPBD/upbd_impl/cli.py", line 184, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementation-UPBD/upbd_impl/cli.py", line 174, in main
+    run_eval(args.run_dir, stage=args.stage, num_examples=args.num_examples,
+  File "/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementation-UPBD/upbd_impl/runtime/rtofu_eval.py", line 346, in run_eval
+    _run(command, cwd=paths.redact_root, env=env)
+  File "/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementation-UPBD/upbd_impl/runtime/rtofu_eval.py", line 28, in _run
+    return subprocess.run(command, cwd=str(cwd), env=env, check=check).returncode
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.11/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/jizhicfs/chenyliao/llm-unlearning/envs/open-unlearning/bin/python', '/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/implementation-UPBD/scripts/generate_splits.py', '--specs', '/jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/rows/specs.json', '--merged', '/jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/merged', '--tokenizer', '/jizhicfs/chenyliao/models/sangyon/LRM-target', '--max-new-tokens', '1024', '--batch-size', '4', '--device', 'cuda', '--dtype', 'bf16']' died with <Signals.SIGFPE: 8>.
+Loading checkpoint shards:   0%|          | 0/4 [00:00<?, ?it/s]Loading checkpoint shards:  25%|██▌       | 1/4 [00:00<00:02,  1.25it/s]Loading checkpoint shards:  50%|█████     | 2/4 [00:01<00:01,  1.52it/s]Loading checkpoint shards:  75%|███████▌  | 3/4 [00:02<00:00,  1.37it/s]Loading checkpoint shards: 100%|██████████| 4/4 [00:02<00:00,  2.02it/s]Loading checkpoint shards: 100%|██████████| 4/4 [00:02<00:00,  1.73it/s]
+/jizhicfs/chenyliao/lrm-unlearning/envs/r-tofu-ga/lib/python3.11/site-packages/transformers/generation/configuration_utils.py:567: UserWarning: `do_sample` is set to `False`. However, `temperature` is set to `0.6` -- this flag is only used in sample-based generation modes. You should set `do_sample=True` or unset `temperature`.
+  warnings.warn(
+/jizhicfs/chenyliao/lrm-unlearning/envs/r-tofu-ga/lib/python3.11/site-packages/transformers/generation/configuration_utils.py:572: UserWarning: `do_sample` is set to `False`. However, `top_p` is set to `0.95` -- this flag is only used in sample-based generation modes. You should set `do_sample=True` or unset `top_p`.
+  warnings.warn(
+[forget10] generated 80 rows -> /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/forget10.csv
+[forget10_retain] generated 80 rows -> /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/forget10_retain.csv
+[real_authors] generated 20 rows -> /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/real_authors.csv
+[world_facts] generated 23 rows -> /jizhicfs/chenyliao/lrm-unlearning/results/upbd_base_lowlr_fixed_s3003_v3/eval/test/world_facts.csv

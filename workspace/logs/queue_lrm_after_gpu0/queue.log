@@ -1,0 +1,45 @@
+[2026-12-07 08:52:02] === QUEUE START pid=88032 ===
+[2026-12-07 08:52:02] GATE: GPU0 idle; existing valid UPBD full results are reused, never overwritten
+[2026-12-07 08:52:02] GPU0 idle poll 1/3 (used=0MiB apps=0)
+[2026-12-07 08:52:22] GPU0 idle poll 2/3 (used=0MiB apps=0)
+[2026-12-07 08:52:42] GPU0 idle poll 3/3 (used=0MiB apps=0)
+[2026-12-07 08:52:43] GPU0 free for 3 consecutive polls; queue released
+[2026-12-07 08:52:43] SKIP upbd_full_s1001: valid eval.json already exists at /jizhicfs/chenyliao/lrm-unlearning/results/upbd_full_s1001/eval/eval.json
+[2026-12-07 08:52:43] SKIP upbd_full_s2002: valid eval.json already exists at /jizhicfs/chenyliao/lrm-unlearning/results/upbd_full_s2002/eval/eval.json
+[2026-12-07 08:52:43] START verify_v0
+[2026-12-07 08:52:43] END verify_v0 rc=2 elapsed=0s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_verify_v0.log
+[2026-12-07 08:52:43] ABORT RCBF evidence: V0 gate failed
+[2026-12-07 08:52:43] START train_upbd_base_lowlr_fixed_s3003_v3
+[2026-12-07 08:57:26] END train_upbd_base_lowlr_fixed_s3003_v3 rc=0 elapsed=283s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_train_upbd_base_lowlr_fixed_s3003_v3.log
+[2026-12-07 08:57:26] START assert_upbd_base_lowlr_fixed_s3003_v3
+[2026-12-07 08:57:26] END assert_upbd_base_lowlr_fixed_s3003_v3 rc=0 elapsed=0s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_assert_upbd_base_lowlr_fixed_s3003_v3.log
+[2026-12-07 08:57:26] START eval_gpu_upbd_base_lowlr_fixed_s3003_v3
+[2026-12-07 08:58:54] END eval_gpu_upbd_base_lowlr_fixed_s3003_v3 rc=1 elapsed=88s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_eval_gpu_upbd_base_lowlr_fixed_s3003_v3.log
+[2026-12-07 08:58:54] START eval_cpu_upbd_base_lowlr_fixed_s3003_v3
+[2026-12-07 08:58:54] END eval_cpu_upbd_base_lowlr_fixed_s3003_v3 rc=1 elapsed=0s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_eval_cpu_upbd_base_lowlr_fixed_s3003_v3.log
+[2026-12-07 08:58:54] FAIL upbd_base_lowlr_fixed_s3003_v3: eval_cpu_complete.json missing
+[2026-12-07 08:58:54] QUEUE FINISHED failed=1
+[2026-12-07 08:58:54] QUEUE_FAILED: see status.tsv and task logs
+[2026-12-07 09:01:21] === QUEUE START pid=89967 ===
+[2026-12-07 09:01:21] GATE: GPU0 idle; existing valid UPBD full results are reused, never overwritten
+[2026-12-07 09:01:21] GPU0 idle poll 1/3 (used=0MiB apps=0)
+[2026-12-07 09:01:41] GPU0 idle poll 2/3 (used=0MiB apps=0)
+[2026-12-07 09:02:01] GPU0 idle poll 3/3 (used=0MiB apps=0)
+[2026-12-07 09:02:01] GPU0 free for 3 consecutive polls; queue released
+[2026-12-07 09:02:01] SKIP upbd_full_s1001: valid eval.json already exists at /jizhicfs/chenyliao/lrm-unlearning/results/upbd_full_s1001/eval/eval.json
+[2026-12-07 09:02:01] SKIP upbd_full_s2002: valid eval.json already exists at /jizhicfs/chenyliao/lrm-unlearning/results/upbd_full_s2002/eval/eval.json
+[2026-12-07 09:02:01] START verify_v0
+[2026-12-07 09:02:01] END verify_v0 rc=0 elapsed=0s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_verify_v0.log
+[2026-12-07 09:02:01] START write_rcbf_evidence
+[2026-12-07 09:02:01] END write_rcbf_evidence rc=1 elapsed=0s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_write_rcbf_evidence.log
+[2026-12-07 09:02:01] RESUME upbd_base_lowlr_fixed_s3003_v3: training complete; re-running assertion and evaluation only
+[2026-12-07 09:02:01] START assert_upbd_base_lowlr_fixed_s3003_v3
+[2026-12-07 09:02:01] END assert_upbd_base_lowlr_fixed_s3003_v3 rc=0 elapsed=0s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_assert_upbd_base_lowlr_fixed_s3003_v3.log
+[2026-12-07 09:02:01] START eval_gpu_upbd_base_lowlr_fixed_s3003_v3
+[2026-12-07 09:08:38] END eval_gpu_upbd_base_lowlr_fixed_s3003_v3 rc=0 elapsed=397s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_eval_gpu_upbd_base_lowlr_fixed_s3003_v3.log
+[2026-12-07 09:08:38] START eval_cpu_upbd_base_lowlr_fixed_s3003_v3
+[2026-12-07 09:19:20] END eval_cpu_upbd_base_lowlr_fixed_s3003_v3 rc=0 elapsed=642s log=/usr/local/workspace/tracks/lrm-unlearning/redact/workspace/logs/queue_lrm_after_gpu0/task_eval_cpu_upbd_base_lowlr_fixed_s3003_v3.log
+[2026-12-07 09:19:20] PASS upbd_base_lowlr_fixed_s3003_v3
+[2026-12-07 09:19:20] QUEUE FINISHED failed=1
+[2026-12-07 09:19:20] QUEUE_FAILED: see status.tsv and task logs
+[2026-12-07 10:38:17] write_rcbf_evidence rc=0 post-hoc s3003 included

@@ -1,0 +1,8 @@
+/jizhicfs/chenyliao/llm-unlearning/envs/open-unlearning/bin/python: can't open file '/jizhicfs/chenyliao/lrm-unlearning/results/experiments/round_20261206/verify_v0.py': [Errno 2] No such file or directory
+reference: rcbf_nobarrier_fixed_s2002
+candidate: rcbf_nobarrier_repro_s2002
+steps compared: 200
+final nll: 0.21707122027873993 (reference 0.21707122027873993)
+final utility: 0.44594427943229675 (reference 0.44594427943229675)
+MU: 0.59725438956374 (reference 0.59725438956374)
+V0 PASS: repaired ablation reproduces the 2026-12-05 arm
