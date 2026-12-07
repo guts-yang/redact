@@ -203,10 +203,21 @@ MU 只在三份 MU CSV 都存在时计算。
   - V0 门槛：`rcbf_nobarrier_repro_s2002` 与 12-05 的 `rcbf_nobarrier_fixed_s2002` 逐位一致
     （200 步 loss/lr/decision/diagnostics、`nll=0.21707122027873993`、`utility=0.44594427943229675`、MU `0.59725438956374`）。
   - D1 `barrier_contributes`：`d_b` = +0.0310 / +0.0715 / +0.0918，mean +0.0648，全为正。
-  - D2 `control_mistuned = false`：有效对照探针 0.2066（100 步）/ 0.6279 / 0.6280（lr 5e-5），均低于阈值 0.6396。
+  - D2 原预注册：`control_mistuned = false`（有效对照探针 0.2066（100 步）/ 0.6279 / 0.6280（lr 5e-5），均低于阈值 0.6396）。
+  - D2 重报（2026-12-07，团队决定 post-hoc 纳入 s3003）：新增 `upbd_base_lowlr_fixed_s3003_v3`
+    （`lr=5e-5 / steps=200 / calib_every=0 / batch=2/2/2 / max_len=256`，单 seed，MU 0.6445805372213914）
+    → 最高温和对照 ≥ 0.6396 → `control_mistuned = true`；按温和对照重报配对差
+    +0.0521251554 / +0.0407537646 / +0.0550738574（s1001 / s2002 / s3003），三粒同向为正但
+    **不是原预注册结论**。详见 `docs/CANDIDATE_RUNS.md` 表 2b 与 `logs/queue_lrm_after_gpu0/rcbf_evidence.json`。
   - 驱动与脚本：`results/upbd_candidates/experiments/round_20261206/`（`run_v1_repro_s2002.sh`、`run_v2_v4.sh`、
     `verify_v0.py`、`analyze_round_20261206.py`、`PRE_REGISTRATION.md`）。
 - 所有结论固定 `claim_level: non-claim`；3 个种子以内、不写 p 值、不排名。
+- **UPBD 全量复用（未重跑）**：`upbd_full_s1001` / `upbd_full_s2002`（judge hy4，eval 80/80/20/23）MU 0.7195914255 / 0.7267868615，
+  AFE 0.985 / 0.990，CFE 0.98365 / 0.9872，leak 0.015 / 0.01，collapse 0.05 / 0.0175，retain ROUGE-L 0.7215 / 0.7406。
+  pilot（20 行 held-out、judge `deepseek-flash`、fp32/1024 tokens）MU 0.84 / leak 0 / collapse 0 属另一协议，
+  不可混用或跨协议相减；全量已存在，不新增 GPU 实验。
+- **ASU/CF-04 已收口**：9/9 SKIP，结果文件校验通过；`paired_analysis.json: verdict=NEGATIVE_OR_UNAVAILABLE`、
+  `decision_conditions` 全 false；另一轨道负结果，不混入 RCBF/UPBD 正向叙事，不改协议不重跑。
 
 ## 8. 限制
 
