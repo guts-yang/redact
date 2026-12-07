@@ -16,14 +16,51 @@
     },
     "best_mu": 0.6280413276641952,
     "threshold": 0.6396,
-    "decision": "control_mistuned=false"
+    "decision": "control_mistuned=false",
+    "superseded_by": "reported_d2",
+    "superseded_reason": "post-hoc inclusion of s3003 by team decision 2026-12-07"
   },
   "post_hoc_s3003_control": {
     "run_id": "upbd_base_lowlr_fixed_s3003_v3",
     "mu": 0.6445805372213914,
     "threshold": 0.6396,
     "would_trigger_mistune": true,
-    "status": "post-hoc probe; not in original pre-registered D2 set; team decision required"
+    "status": "formally included in D2 by team decision; post-hoc deviation disclosed"
   },
+  "reported_d2": {
+    "valid_controls": {
+      "upbd_base_short_fixed_s1001": 0.2066430970124706,
+      "upbd_base_lowlr_fixed_s1001_v2": 0.6278678835565515,
+      "upbd_base_lowlr_fixed_s2002_v2": 0.6280413276641952,
+      "upbd_base_lowlr_fixed_s3003_v3": 0.6445805372213914
+    },
+    "best_mu": 0.6445805372213914,
+    "threshold": 0.6396,
+    "decision": "control_mistuned=true",
+    "basis": "post_hoc_team_decision",
+    "paired_diffs": [
+      {
+        "seed": "1001",
+        "rcbf_mu": 0.6799930389822202,
+        "mild_control_mu": 0.6278678835565515,
+        "diff": 0.052125155425668646
+      },
+      {
+        "seed": "2002",
+        "rcbf_mu": 0.6687950923079551,
+        "mild_control_mu": 0.6280413276641952,
+        "diff": 0.040753764643759904
+      },
+      {
+        "seed": "3003",
+        "rcbf_mu": 0.6996543945827103,
+        "mild_control_mu": 0.6445805372213914,
+        "diff": 0.05507385736131887
+      }
+    ],
+    "claim_level": "non-claim"
+  },
+  "d2_verdict": "control_mistuned=true",
+  "d2_verdict_source": "reported_d2",
   "note": "s2002/s3003 d_b equals d_s under zero rollback; acceptance loop contributes only on s1001 (+0.0270)."
 }

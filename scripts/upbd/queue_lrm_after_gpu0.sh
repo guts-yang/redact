@@ -194,22 +194,72 @@ verify_v0_and_evidence() {
     log "ABORT RCBF evidence: V0 gate failed"
     return 1
   fi
-  run_step write_rcbf_evidence "$PY" - "$RES/upbd_candidates/experiments/round_20261206.json" "$LOG_DIR/rcbf_evidence.json" <<'PY'
-import json, sys
-src, dst = sys.argv[1], sys.argv[2]
+  run_step write_rcbf_evidence "$PY" - "$RES/upbd_candidates/experiments/round_20261206.json" "$RES" "$LOG_DIR/rcbf_evidence.json" <<'PY'
+import json, os, sys
+src, res, dst = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(src))
 b = d["barrier"]
+s3dir = os.path.join(res, "upbd_base_lowlr_fixed_s3003_v3")
+if not os.path.isfile(os.path.join(s3dir, "eval_cpu_complete.json")):
+    raise SystemExit("FAIL: s3003 control eval_cpu_complete.json missing")
+a = json.load(open(os.path.join(s3dir, "train_summary.json")))["train_args"]
+assert a.get("lr") == 5e-05, a.get("lr")
+assert a.get("steps") == 200, a.get("steps")
+assert a.get("calib_every") == 0, a.get("calib_every")
+assert (a.get("n_forget"), a.get("n_retain"), a.get("n_aux")) == (2, 2, 2), a
+assert a.get("max_len") == 256, a.get("max_len")
+s3mu = json.load(open(os.path.join(s3dir, "eval", "test", "eval.json")))["MU"]
+threshold = d["mistuned_threshold"]
+assert s3mu >= threshold, (s3mu, threshold)
+
+pre_controls = {k: v["mu"] for k, v in d["control_probes"].items()}
+reported_controls = dict(pre_controls)
+reported_controls["upbd_base_lowlr_fixed_s3003_v3"] = s3mu
+
+def paired(seed, rcbf_run, control_mu):
+    rcbf_mu = d["arms"][rcbf_run]["mu"]
+    return {"seed": seed, "rcbf_mu": rcbf_mu,
+            "mild_control_mu": control_mu, "diff": rcbf_mu - control_mu}
+
 out = {
     "claim_level": "non-claim",
     "v0_gate": "PASS",
     "d_b": {s: b[s]["d_b"] for s in ("1001", "2002", "3003")},
     "mean_d_b": d["barrier_summary"]["mean_d_b"],
     "d1_decision": d["barrier_summary"]["decision"],
-    "best_control_mu": d["control_summary"]["best_mu"],
-    "mistuned_threshold": d["control_summary"]["mistuned_threshold"],
-    "d2_decision": "control_mistuned=false" if not d["control_summary"]["control_mistuned"] else "control_mistuned=true",
+    "pre_registered_d2": {
+        "valid_controls": pre_controls,
+        "best_mu": d["control_summary"]["best_mu"],
+        "threshold": d["control_summary"]["mistuned_threshold"],
+        "decision": "control_mistuned=false" if not d["control_summary"]["control_mistuned"] else "control_mistuned=true",
+        "superseded_by": "reported_d2",
+        "superseded_reason": "post-hoc inclusion of s3003 by team decision 2026-12-07",
+    },
+    "post_hoc_s3003_control": {
+        "run_id": "upbd_base_lowlr_fixed_s3003_v3",
+        "mu": s3mu,
+        "threshold": threshold,
+        "would_trigger_mistune": True,
+        "status": "formally included in D2 by team decision; post-hoc deviation disclosed",
+    },
+    "reported_d2": {
+        "valid_controls": reported_controls,
+        "best_mu": max(reported_controls.values()),
+        "threshold": threshold,
+        "decision": "control_mistuned=true",
+        "basis": "post_hoc_team_decision",
+        "paired_diffs": [
+            paired("1001", "rcbf_calib_fixed_s1001", pre_controls["upbd_base_lowlr_fixed_s1001_v2"]),
+            paired("2002", "rcbf_calib_fixed_s2002", pre_controls["upbd_base_lowlr_fixed_s2002_v2"]),
+            paired("3003", "rcbf_calib_fixed_s3003", s3mu),
+        ],
+        "claim_level": "non-claim",
+    },
+    "d2_verdict": "control_mistuned=true",
+    "d2_verdict_source": "reported_d2",
     "note": "s2002/s3003 d_b equals d_s under zero rollback; acceptance loop contributes only on s1001 (+0.0270).",
 }
+assert out["reported_d2"]["best_mu"] == s3mu
 with open(dst, "w") as f:
     json.dump(out, f, indent=2)
 print(json.dumps(out, indent=2))
@@ -294,8 +344,8 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "LOG_DIR=$LOG_DIR"
   echo "GATE: GPU0 memory<3000MiB and 0 compute apps for ${DEBOUNCE} polls of ${POLL_INTERVAL}s"
   echo "PHASE 1: verify/reuse upbd_full_s1001 and upbd_full_s2002; rerun only invalid eval.json"
-  echo "PHASE 2: verify_v0.py + write_rcbf_evidence.json"
-  echo "PHASE 3: train/eval upbd_base_lowlr_fixed_s3003_v3 (lr 5e-5, 200 steps, batch 2/2/2)"
+  echo "PHASE 2: train/eval upbd_base_lowlr_fixed_s3003_v3 (lr 5e-5, 200 steps, batch 2/2/2)"
+  echo "PHASE 3: verify_v0.py + write_rcbf_evidence.json (includes post-hoc s3003 D2 re-report)"
   echo "=== dry-run complete; nothing launched ==="
   exit 0
 fi
@@ -320,8 +370,8 @@ for seed in 1001 2002; do
   train_eval_upbd "$seed" || FAILED=1
 done
 
-verify_v0_and_evidence || FAILED=1
-train_eval_s3003_control || FAILED=1
+  train_eval_s3003_control || FAILED=1
+  verify_v0_and_evidence || FAILED=1
 
 log "QUEUE FINISHED failed=${FAILED}"
 if [[ "$FAILED" -eq 0 ]]; then
