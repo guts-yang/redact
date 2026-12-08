@@ -260,6 +260,9 @@ def main(argv=None) -> int:
                        "at": time.time()})
 
         commands = eval_commands(run_dir, splits, {})
+        eval_python = os.environ.get("UPBD_IMPL_EVAL_PYTHON", "")
+        if eval_python:
+            commands = [[eval_python, *command[1:]] for command in commands]
         failed_stage = ""
         for stage, command in zip(("gpu", "cpu"), commands):
             marker = run_dir / f"eval_{stage}_complete.json"

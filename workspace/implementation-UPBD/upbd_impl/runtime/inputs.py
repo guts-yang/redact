@@ -76,7 +76,13 @@ def validate_decisive_inputs(method: str, boundary: BoundaryAsset,
         raise ValueError("decisive TCR requires BOUNDARY_STATS_JSON representation_sensitivity")
     if method == "bless" and not extras.get("benign_operator_drops"):
         raise ValueError("decisive BLESS requires non-empty benign_operator_drops")
-    if method == "tmot" and extras.get("reference_hidden") is None:
-        raise ValueError("decisive TMOT requires REFERENCE_HIDDEN_JSON")
+    if method == "tmot":
+        reference = extras.get("reference_hidden")
+        if reference is None:
+            raise ValueError("decisive TMOT requires REFERENCE_HIDDEN_JSON")
+        hidden_dim = extras.get("hidden_dim")
+        if reference.dim() != 2 or (hidden_dim is not None and reference.shape[1] != hidden_dim):
+            raise ValueError(
+                f"decisive TMOT reference_hidden must be [B, hidden_dim], got {tuple(reference.shape)}")
     if method in {"stream", "crown"} and not requests:
         raise ValueError(f"decisive {method} requires REQUESTS_JSON")
