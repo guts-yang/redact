@@ -1,0 +1,23 @@
+[candidates] methods=['stream', 'crown', 'tmot'] results=/jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates deadline=21:57 free=97281 MiB
+[stream] smoke
+    ok (112s) -> candidates_20261208_095708.log
+[stream] decisive train
+    ok (648s) -> candidates_20261208_095708.log
+[stream] eval gpu
+    ok (499s) -> candidates_20261208_095708.log
+[stream] eval cpu
+    ok (517s) -> candidates_20261208_095708.log
+[stream] afe=1.0 mu=0.639693527754132
+[crown] smoke
+    ok (108s) -> candidates_20261208_095708.log
+[crown] decisive train
+    ok (635s) -> candidates_20261208_095708.log
+[crown] eval gpu
+    ok (415s) -> candidates_20261208_095708.log
+[crown] eval cpu
+    ok (614s) -> candidates_20261208_095708.log
+[crown] afe=1.0 mu=0.6555790898780338
+[tmot] smoke
+[tmot] smoke failed rc=1; skip method
+[candidates] wrote /jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates/experiments/metrics.json and comparison.md
+[candidates] skipped tmot: smoke failed rc=1
