@@ -11,8 +11,8 @@
 | TCR（三层契约） | 三条约束一条都没测出作用；不加约束的普通修复反而更好（MU 0.662 对 0.634）；"遗忘"是继承来的，它只恢复了能力 | **否**（作为框架停止；其中的行为修复已被 UPBD 覆盖） |
 | RCBF | fixed split 1001 + batch-matched 对照：d_s +0.0580/+0.0715/+0.0918（mean 0.0738，`consistent`）；barrier 消融 D1 `barrier_contributes`（d_b +0.0310/+0.0715/+0.0918，mean +0.0648）；D2 已触发（2026-12-07 post-hoc 纳入 s3003：最高温和对照 0.6446 ≥ 0.6396，配对差已重报） | **是（机制候选）**：增益归 barrier，接受循环只在出现回滚时改变轨迹（s1001 +0.0270） |
 | BLESS | s1001 0.6681 / s2002 0.5961，对照 0.6623 / 0.6011；K=5/50/200 的良性算子 drops 全 0，margin 反而上升（13.99→14.73），核心前提不成立 | **停止**（前提不成立，且无能力优势） |
-| STREAM / CROWN | 没跑，缺请求规范；本轮仍未实现 | 未验证，不算被否 |
-| TMOT | 没跑，静态 `reference_hidden` 与动态 batch 不同形 | 未验证，不算被否 |
+| STREAM / CROWN | s1001 候选复现已跑（`stream_decisive_s1001` / `crown_decisive_s1001`）：均完成 smoke→decisive→eval，MU 0.6397 / 0.6556，leak/collapse 0，80/80 judge coverage；仅验证接线与最小可行请求集 | **已跑（non-claim）**：不声称流式 no-regret 或请求交换律，详见 `SCM_S1001_REPORT.md` |
+| TMOT | s1001 smoke 因静态 reference `[6,4096]` 与 smoke batch `[3,4096]` 不同形而 fail-closed，decisive 未启动 | **INCOMPLETE / BLOCKED**：不是算法失败；补 smoke reference 或 `--skip-smoke` 需单独决议 |
 | UPBD | 主线：小样本 MU 0.84/0.81（起点 0.59），泄漏 0、崩塌 0 | **是**（当前主推） |
 
 ## 已淘汰 —— 不要再投入

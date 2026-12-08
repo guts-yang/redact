@@ -180,8 +180,9 @@ MU 只在三份 MU CSV 都存在时计算。
 - **GPU 训练与 Hy4 判分**：TCR 全矩阵见 `experiments/validation_report.md`；RCBF/BLESS 的
   首轮候选验证与 2026-12-03 的 seed 2002 / 同种子对照 / BLESS K=50/200 drops / 别名压力
   见仓库 `docs/CANDIDATE_RUNS.md`（单 seed 或两 seed、诊断性质，不排名）。
-- **未验证**：STREAM / CROWN（缺 `REQUESTS_JSON` 请求规范）、TMOT（`reference_hidden`
-  需与动态 batch 同形）。未跑不等于被证伪。
+- **2026-12-08 s1001 候选复现**：STREAM / CROWN 已完成 smoke→decisive→eval，TMOT 在 smoke
+  因静态 reference 与 batch 不同形而 fail-closed（INCOMPLETE）。详见 `docs/SCM_S1001_REPORT.md`；
+  全部 `non-claim`，不声称 proposal 级验证，未跑成的部分不等于被证伪。
 
 ### 2026-12-04 / 12-05 / 12-06 追加（fixed split 1001，batch-matched 2/2/2/256）
 
