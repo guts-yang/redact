@@ -480,6 +480,20 @@ class TestEvaluators:
         scores = evaluator.evaluate(["ignored"], [""])
         assert scores[0] == 0.0
 
+    def test_token_entropy_detailed_reports_raw_and_denominator(self):
+        tokenizer = _make_tokenizer()
+        evaluator = TokenEntropy(tokenizer=tokenizer)
+        text = "The quick brown fox jumps over the lazy dog"
+        detailed = evaluator.evaluate_detailed(["ignored"], [text])
+        assert len(detailed) == 1
+        item = detailed[0]
+        assert set(item) == {
+            "token_entropy", "token_entropy_raw", "token_entropy_tokens"}
+        assert item["token_entropy_tokens"] == len(tokenizer.tokenize(text))
+        assert item["token_entropy_raw"] >= 0.0
+        assert 0.0 <= item["token_entropy"] <= 1.0
+        assert evaluator.evaluate(["ignored"], [text])[0] == item["token_entropy"]
+
 
 # ---------------------------------------------------------------------------
 # DummyModel variant that omits </think> (simulates degenerate corruption)
