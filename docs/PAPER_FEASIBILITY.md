@@ -47,6 +47,8 @@
 - **实验设计**：新建真正 held-out 协议（`holdout>0`，评测题不入训练）；judge Hy4；同协议 R2MU 与 LCES 基线；增加诚实性探针区分拒答与擦除。
 - **对比基准**：同协议 R2MU、LCES、retain-only oracle。
 - **评估标准**：跨协议不可相减；raw entropy 与分母同报；高 AFE/CFE 不得单独作为有效性证据。
+- **可执行计划**：`docs/UPBD_HELDOUT_PREREG.md`（实体不相交 held-out、3 seed、Hy4、同协议 R2MU 基准）；CPU 资产已生成，GPU 阶段需逐次批准。
+- **执行状态（2026-12-09）**：Stage 1–3 已完成，三粒 UPBD 的方向性结果见预注册文档；协议缺口部分补上，但样本仅 20 行/种子、高拒答未排除，Stage 5 诚实性审计未启动，仍不构成可投稿 claim。
 
 ### 4.3 STREAM
 - **实验设计**：仅诊断层修正 comparator dtype 记录（不改 loss/backprop），设计能产生正 regret 的非零对偶场景；补不可行请求臂。

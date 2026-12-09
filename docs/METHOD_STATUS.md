@@ -136,6 +136,8 @@ BLESS K=200 drops：0/0/0；margin 13.985→14.733/14.457/14.482；reserve 1.20�
 | 1001 | 0.985 | 0.98365 | 0.7195914255 | 0.015 | 0.05 | 0.7215 |
 | 2002 | 0.990 | 0.9872 | 0.7267868615 | 0.01 | 0.0175 | 0.7406 |
 
+- **实体不相交 held-out 验证（2026-12-09，3 seed，同协议 Hy4、只评 held-out 20 行）**：R2MU 基线 MU 0.4297834962596385、collapse 0.95；UPBD s1001 / s2002 / s3003 的 MU 分别为 0.7115298525281246 / 0.6700108881822028 / 0.7247110532148776，leak 均 0、collapse 分别 0.05 / 0 / 0、judge 均 20/20。三粒方向性高于同协议基线，但高拒答不等于知识擦除；不写 p 值、不排名、不与 full/pilot 跨协议相减。详见 `docs/UPBD_HELDOUT_PREREG.md`。
+
 - **历史 pilot（不是当前结论）**：20 行 held-out（训练 380/380/177，holdout 20）、judge `deepseek-flash`、fp32/1024 tokens，MU 0.8418 / 0.8141、leak 0 / collapse 0、retain ROUGE-L 0.9108 / 0.9434（见 `docs/UPBD_PILOT.md`）。full 用 `hy4`，两套协议**不可混用、不可相减**；不得再用“零泄漏、零崩塌、MU 0.84”表述 full。
 - **指标口径**：token entropy 的分母是生成 token 数（`log2(len(tokens))`），0.95–0.99 不能当作知识保留质量（`redact/evaluator/token_entropy.py`）。
 - **压力探针覆盖**：decoding 1 / alias 2 / composition 2，合计 **3 个唯一实体**（不是 4），不得用于排名。
@@ -143,7 +145,7 @@ BLESS K=200 drops：0/0/0；margin 13.985→14.733/14.457/14.482；reserve 1.20�
 - **stale 完成记录**：`ledger.jsonl` / `status.tsv` 旧条目不重写；`workspace/logs/queue_lrm_after_gpu0/queue.log` 后续记录证明 s3003 工作最终 PASS。
 - 还不能说：只有两个种子、单判分模型、无误差范围；不写 p 值、不排名；没有跨家族评审；不声称参数级擦除。
 - 注意：遗忘问题上主要是拒答，属于“行为退出”，不等于知识被擦掉。
-- 下一步：全量已跑并复用，不新增 GPU 实验；先完成 D2 重报与 `/experiment-audit`，`/result-to-claim` 与跨家族评审在闸门解除前不进入。
+- 下一步：已冻结实体不相交 held-out 验证协议（`docs/UPBD_HELDOUT_PREREG.md`），CPU 资产已生成于 `/jizhicfs/chenyliao/lrm-unlearning/results/upbd_impl/_assets/upbd_heldout_s1001`；每个 GPU 阶段需逐次单独批准。`/result-to-claim` 与跨家族评审在闸门解除前不进入。
 
 ## 已收口的负结果 —— ASU/CF-04
 

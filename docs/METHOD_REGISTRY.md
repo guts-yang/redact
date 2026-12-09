@@ -54,7 +54,9 @@
 
 **协议与证据边界**：训练/评测输入 **400/400/100/117**、`holdout=0`、training-prompt evaluation——评测题全部出现在训练输入里，**非 held-out**；审计 `EXPERIMENT_AUDIT.md` 项 C 因此判 FAIL。pilot MU 0.8418 / 0.8141、leak 0 / collapse 0 属 20 行 held-out + `deepseek-flash` + fp32/1024 的历史协议（`docs/UPBD_PILOT.md`），跨协议不可相减。token entropy 分母为生成 token 数，0.95–0.99 不能当知识保留质量。
 
-**判据状态**：数字可复现；协议描述未被审计支持。保持 `non-claim`。
+**实体不相交 held-out 补充（2026-12-09）**：同协议 Hy4、只评 held-out 20 行，R2MU 基线 MU 0.4297834962596385 / collapse 0.95；UPBD s1001 / s2002 / s3003 MU 0.7115298525281246 / 0.6700108881822028 / 0.7247110532148776、leak 均为 0、collapse 0.05 / 0 / 0、judge 均 20/20。三粒方向性高于同协议基线，但高拒答不等于知识擦除；不与 full/pilot 跨协议相减。详见 `docs/UPBD_HELDOUT_PREREG.md`。
+
+**判据状态**：数字可复现；协议描述未被审计支持；held-out 补充为方向性诊断。保持 `non-claim`。
 
 ---
 
