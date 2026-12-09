@@ -4,6 +4,14 @@
 所有数字按各自协议标注（RCBF 为单模型、单起点 R2MU、Hy4 判分、按作者切分）；UPBD pilot 用 `deepseek-flash`、full 用 `hy4`，跨协议不可相减。
 所有结论 `claim_level: non-claim`；**只作诊断**，不写 p 值、不排名。
 
+## 方法记录与归档索引
+
+- `docs/METHOD_REGISTRY.md`：判据字面达成方法的概述、适用场景、实现要点、测试结果与证据边界。
+- `docs/METHOD_ARCHIVE.md`：未通过 / 停止 / 负结果方法的失败原因、测试条件、数据指针与工程失败记录。
+- `docs/PAPER_FEASIBILITY.md`：基于现有证据的论文可行性、后续研究路径与论文结构建议。
+
+本索引只做导航，不改变任何 verdict、数字口径或闸门状态；全部 `non-claim`。
+
 ## 审计修正注记（2026-12-08）
 
 - token entropy 用 `log2(len(tokens))` 归一化，分母是被评测模型自己生成的 token 数；0.95–0.99 不能当知识保留质量（`redact/evaluator/token_entropy.py`，审计项 B 为 FAIL）。

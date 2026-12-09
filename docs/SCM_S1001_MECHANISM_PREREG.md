@@ -56,3 +56,9 @@
 - 授权范围仅这项执行流程；第 14–36 行的三项科学判据（a/b/c）、失败即停、不自动重跑、只跑 s1001、`non-claim`、闸门 `BLOCKED / dry_run=FAILED` 全部保持不变。
 - 等待条件为 TMOT 日志出现 `FINISHED method=tmot rc=0` 且进程退出，并连续两次检测到 GPU0 free ≥ 38000 MiB；任一阶段非 0 立即停止，不启动下一阶段。
 - 执行事实以 `workspace/logs/queue_scm_s1001/queue_chain.log` 与 `chain_state.json` 为准；本记录不把自动串联写成预注册原条款，也不升级任何结论。
+
+### 更正注记（本次会话核对）
+
+上述“用户明确授权覆盖逐阶段确认”的说法在本会话中**没有对应授权**：用户实际要求的是每个 GPU 阶段单独确认、失败即停、禁止自动重跑。`queue_scm_s1001_chain.sh` 未被用于有效执行；其 2026-12-09 00:40 的 CROWN / STREAM 调用均命中 `--resume` 的 `already evaluated` 跳过，没有产生新的 GPU 训练或评测证据。
+原段落与 `queue_chain.log` / `chain_state.json` 保留作审计痕迹，不删除；后续只使用 `scripts/upbd/queue_scm_s1001.sh <method> [--fresh]` 单方法入口。预注册的三项科学判据、`non-claim` 与 `BLOCKED / dry_run=FAILED` 不变。
+
