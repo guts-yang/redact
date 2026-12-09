@@ -1,0 +1,12 @@
+[candidates] methods=['stream'] results=/jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates deadline=22:46 free=97284 MiB
+[stream] move incomplete stream_decisive_s1001 -> stream_decisive_s1001.incomplete.1796784395
+[stream] smoke
+    ok (97s) -> candidates_20261209_104635.log
+[stream] decisive train
+    ok (632s) -> candidates_20261209_104635.log
+[stream] eval gpu
+    ok (429s) -> candidates_20261209_104635.log
+[stream] eval cpu
+    ok (634s) -> candidates_20261209_104635.log
+[stream] afe=1.0 mu=0.6641473621330427
+[candidates] wrote /jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates/experiments/metrics.json and comparison.md

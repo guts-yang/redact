@@ -1,0 +1,11 @@
+[candidates] methods=['tmot'] results=/jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates deadline=12:06 free=97284 MiB
+[tmot] smoke
+    ok (99s) -> candidates_20261209_000600.log
+[tmot] decisive train
+    ok (281s) -> candidates_20261209_000600.log
+[tmot] eval gpu
+    ok (810s) -> candidates_20261209_000600.log
+[tmot] eval cpu
+    ok (778s) -> candidates_20261209_000600.log
+[tmot] afe=1.0 mu=0.6416199603224049
+[candidates] wrote /jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates/experiments/metrics.json and comparison.md

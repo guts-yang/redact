@@ -1,0 +1,12 @@
+[candidates] methods=['crown'] results=/jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates deadline=22:17 free=97281 MiB
+[crown] move incomplete crown_decisive_s1001 -> crown_decisive_s1001.incomplete.1796782628
+[crown] smoke
+    ok (132s) -> candidates_20261209_101708.log
+[crown] decisive train
+    ok (652s) -> candidates_20261209_101708.log
+[crown] eval gpu
+    ok (399s) -> candidates_20261209_101708.log
+[crown] eval cpu
+    ok (501s) -> candidates_20261209_101708.log
+[crown] afe=1.0 mu=0.6443966227139255
+[candidates] wrote /jizhicfs/chenyliao/lrm-unlearning/results/upbd_candidates/experiments/metrics.json and comparison.md

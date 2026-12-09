@@ -1,0 +1,11 @@
+{
+  "chain": "scm_s1001_tmot_crown_stream",
+  "phase": "done",
+  "status": "completed",
+  "tmot_rc": 0,
+  "stage_rc": 0,
+  "dry_run": false,
+  "min_free_mb": 38000,
+  "poll_sec": 60,
+  "updated": "2026-12-09T00:40:27"
+}
