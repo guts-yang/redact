@@ -186,6 +186,10 @@ def main(argv=None) -> int:
     visible = env.get("CUDA_VISIBLE_DEVICES", "")
     if not visible.strip():
         parser.error("CUDA_VISIBLE_DEVICES must be set explicitly (single GPU)")
+    smoke_reference = os.environ.get("UPBD_IMPL_REFERENCE_SMOKE_JSON", "")
+    if "tmot" in methods and not args.skip_smoke and not smoke_reference:
+        print("STOP: TMOT smoke requires UPBD_IMPL_REFERENCE_SMOKE_JSON", flush=True)
+        return 4
 
     free = _free_vram_mb()
     if free < MIN_FREE_VRAM_MB:
@@ -230,9 +234,13 @@ def main(argv=None) -> int:
                 shutil.move(str(smoke_dir),
                             str(smoke_dir.with_name(f"{smoke_id}.py.{int(time.time())}")))
             print(f"[{method}] smoke", flush=True)
+            smoke_env = env
+            if smoke_reference:
+                smoke_env = dict(env)
+                smoke_env["UPBD_IMPL_REFERENCE_HIDDEN_JSON"] = smoke_reference
             try:
                 _run(_train_command(method, smoke_id, "smoke", args.seed, boundary),
-                     log_path=log_path, env=env)
+                     log_path=log_path, env=smoke_env)
                 _log(run_log, {"method": method, "stage": "smoke",
                                "status": "ok", "at": time.time()})
             except subprocess.CalledProcessError as error:

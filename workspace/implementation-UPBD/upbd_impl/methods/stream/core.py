@@ -83,10 +83,14 @@ class STREAM(BaseMethod):
         margin_loss = margin_violation(margins, 1.0).mean()
         dual = state.values["dual"].to(margins.device)
         dual_weight = dual.mean() if dual.numel() else margins.new_zeros(())
-        loss = ctx.nll.mean() + (self.config.lambda_margin + dual_weight) * margin_loss
-        state.values["last_margin_loss"] = margin_loss.detach()
+        nll_mean = ctx.nll.mean()
+        loss = nll_mean + (self.config.lambda_margin + dual_weight) * margin_loss
+        with torch.no_grad():
+            state.values["last_proxy_loss"] = float(loss.detach().cpu())
+            state.values["last_comparator_loss"] = float(
+                (nll_mean + self.config.lambda_margin * margin_loss).detach().cpu())
         return LossOutput(loss=loss, diagnostics={
-            "nll": ctx.nll.mean().detach(),
+            "nll": nll_mean.detach(),
             "stream_margin_loss": margin_loss.detach(),
             "stream_dual_mean": dual_weight.detach(),
             "disclosure_risk": torch.sigmoid(1.0 - margins).mean().detach(),
@@ -103,8 +107,13 @@ class STREAM(BaseMethod):
         budget = torch.tensor(budgets)
         state.values["dual"] = dual_update(
             state.values["dual"], risk, budget, self.config.dual_rate)
+        proxy_loss = state.values.get("last_proxy_loss")
+        comparator_loss = state.values.get("last_comparator_loss")
+        if proxy_loss is None or comparator_loss is None:
+            raise ValueError("STREAM requires proxy/comparator losses recorded in compute_loss")
         state.values["risks"].append(evidence.disclosure_risk)
-        state.values["proxy_losses"].append(float(state.values["last_margin_loss"].cpu()))
+        state.values["proxy_losses"].append(float(proxy_loss))
+        state.values["comparator_losses"].append(float(comparator_loss))
         if evidence.disclosure_risk > self.config.risk_budget:
             return rollback("STREAM current calibration risk exceeded; dual state retained")
         if evidence.utility < self.config.min_utility:

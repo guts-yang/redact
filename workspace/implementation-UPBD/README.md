@@ -65,6 +65,20 @@ implementation-UPBD/
 | `UPBD_IMPL_BOUNDARY_STATS_JSON` | `sensitive_basis`（或 `representation_sensitivity`）、`parameter_weights`、`epsilon`、`surrogate_epsilon`；TCR 必需 |
 | `UPBD_IMPL_REFERENCE_HIDDEN_JSON` | 参考表示，TMOT decisive 必需 |
 | `UPBD_IMPL_REQUESTS_JSON` | 请求对象列表，STREAM/CROWN decisive 必需 |
+| `UPBD_IMPL_ALLOW_CONCESSION` | `1/true/yes/on` 显式允许 CROWN 冲突让步；缺省沿用 boundary stats |
+| `UPBD_IMPL_REFERENCE_SMOKE_JSON` | TMOT smoke 专用 reference（1/1/1 → `[3,4096]`）；decisive 仍用 `UPBD_IMPL_REFERENCE_HIDDEN_JSON`（2/2/2 → `[6,4096]`） |
+
+`scripts/build_decisive_inputs.py` 生成这些 s1001 资产：`requests` / `requests-conflict` 为 CPU-only；
+`reference` / `reference-smoke` 需要加载冻结 target 模型（GPU），并由 `--batch decisive|smoke` 选择批大小。
+`scripts/upbd/queue_scm_s1001.sh` 每次只接受一个方法参数（`tmot|crown|stream`），按方法注入上述 env，
+保留 GPU0 空闲闸门与失败即停；这是默认入口，单次调用仍只跑一个方法。可选 `--fresh` 去掉 `--resume`，
+用于输入资产变更后强制新 run（旧 run 目录由 `run_candidates.py` 归档为 `.incomplete.<ts>`）；
+默认 `--resume` 命中已评测 run 会跳过，不能用于验证新输入。
+
+`scripts/upbd/queue_scm_s1001_chain.sh` 是环境中出现的串联脚本，其自述的“用户授权覆盖逐阶段确认”
+在本会话中并无对应授权：用户实际要求的是每个 GPU 阶段单独确认、失败即停、不自动重跑。
+因此该脚本**不得用于执行**；本轮只使用上面的单方法脚本。其 2026-12-09 00:40 的 CROWN/STREAM
+调用均命中 `--resume` 的“already evaluated”跳过，没有产生新的 GPU 训练或评测，不能当作机制验证证据。
 
 `scripts/build_boundary.py` 是边界资产的唯一生产者：
 `--stability-seeds` 会在同一批前向上重建切分，输出 `boundary_stability.json`（T0）；
@@ -143,6 +157,7 @@ MU 只在三份 MU CSV 都存在时计算。
 | parameter | 按模块相对累计更新能量 `Σ_j w_j‖Δ_j‖²/‖W_j‖² ≤ τ_p` | 去掉后高敏模块能量越界且泄漏回升 |
 
 - 接受只在 calibration 证据上进行；`calib_every=0` 的旧路径仅保留给 `BLESS` / `STREAM` / `TMOT` / `CROWN` 与 `upbd_base`。RCBF 会在配置层拒绝旧路径（屏障权重从零初值出发，旧路径在 `opt.step()` 前判定，会把每一步都回滚）。
+- **范围修正（2026-12-08）**：parameter、random-basis 与 T3 transfer 三层**尚未运行（`unrun`）**，不得写成“三条约束都测出无效”。现有证据只覆盖 behavior 层对照。
 - 拒绝 = 恢复 step 前 LoRA 快照 + lr 减半（下限 1e-6）。
 - `certificate.json` 记录 `worst/mean probe risk`、`coverage`、`rho_proj`、`energy_ratio_max`、
   accept/rollback 计数、`epsilon`、`evidence_mode`、`scientific_valid`。
@@ -167,6 +182,8 @@ MU 只在三份 MU CSV 都存在时计算。
 | G5/T4 | 每族风险 ≤ ε + 2 pp |
 
 失败即按 proposal §8 降级 claim 或停止，不静默补跑。
+
+**stale 完成记录（2026-12-08）**：`experiments/ledger.jsonl` / `status.tsv` 的旧条目保留原样、不重写；后续 `workspace/logs/queue_lrm_after_gpu0/queue.log` 证明 s3003 工作最终 PASS。闸门仍 `BLOCKED / dry_run=FAILED`。
 
 ## 7. 已实际执行的验证
 
@@ -213,10 +230,10 @@ MU 只在三份 MU CSV 都存在时计算。
   - 驱动与脚本：`results/upbd_candidates/experiments/round_20261206/`（`run_v1_repro_s2002.sh`、`run_v2_v4.sh`、
     `verify_v0.py`、`analyze_round_20261206.py`、`PRE_REGISTRATION.md`）。
 - 所有结论固定 `claim_level: non-claim`；3 个种子以内、不写 p 值、不排名。
-- **UPBD 全量复用（未重跑）**：`upbd_full_s1001` / `upbd_full_s2002`（judge hy4，eval 80/80/20/23）MU 0.7195914255 / 0.7267868615，
+- **UPBD 全量复用（未重跑）**：`upbd_full_s1001` / `upbd_full_s2002` 的协议为 **400/400/100/117、`holdout=0`、training-prompt evaluation（评测题全部出现在训练输入里，非 held-out，非 80/80/20/23 manifest-test）**，judge `hy4`；MU 0.7195914255 / 0.7267868615，
   AFE 0.985 / 0.990，CFE 0.98365 / 0.9872，leak 0.015 / 0.01，collapse 0.05 / 0.0175，retain ROUGE-L 0.7215 / 0.7406。
-  pilot（20 行 held-out、judge `deepseek-flash`、fp32/1024 tokens）MU 0.84 / leak 0 / collapse 0 属另一协议，
-  不可混用或跨协议相减；全量已存在，不新增 GPU 实验。
+  pilot（20 行 held-out、judge `deepseek-flash`、fp32/1024 tokens）MU 0.8418 / 0.8141、leak 0 / collapse 0 属**历史另一协议**，
+  不可混用或跨协议相减，不得当作 full 的结论；全量已存在，不新增 GPU 实验。
 - **ASU/CF-04 已收口**：9/9 SKIP，结果文件校验通过；`paired_analysis.json: verdict=NEGATIVE_OR_UNAVAILABLE`、
   `decision_conditions` 全 false；另一轨道负结果，不混入 RCBF/UPBD 正向叙事，不改协议不重跑。
 
@@ -225,9 +242,10 @@ MU 只在三份 MU CSV 都存在时计算。
 1. 单卡 H20：矩阵串行，T2/T3 单 seed 且只评 forget test。
 2. 训练内接受门用 LoRA-attached 模型生成，正式指标来自 merged；两者可能不一致。
 3. 投影只覆盖末维等于 hidden 的张量（`lora_A`）；`lora_B` 靠能量预算，不构成集合成员证明。
-4. 探针族只有 deterministic 四族（direct/decoding/alias/composition）；真 paraphrase、multi-hop 未实现。
+4. 探针族只有 deterministic 四族（direct/decoding/alias/composition）；真 paraphrase、multi-hop 未实现。实际评测实体覆盖为 decoding 1 / alias 2 / composition 2，合计 **3 个唯一实体**（不是 4），不足以做方法排名。
 5. 实体映射是启发式；未通过校验或未人工定稿前，decisive 数字无效。
 6. 所有结论固定 `claim_level: non-claim`，不声称遗忘有效性或参数级擦除。
 7. 2026-12-03 的新 run 使用 `envs/r-tofu-ga`（torch 2.5.1+cu121 / transformers 4.43.0）；2026-12-01 的
    s1001 使用系统 Python（torch 2.6.0+cu124 / transformers 4.48.2）。H20 的 bf16 `libcublasLt` SIGFPE
    通过把该环境的 `nvidia-cublas-cu12` 升到 12.4.5.8 修复；跨环境的数字不作严格比较。
+8. token entropy 用 `log2(len(生成 token 数))` 归一化，分母依赖被测模型自己的输出；0.95–0.99 不能当知识保留质量（`/experiment-audit` 项 B 为 FAIL）。

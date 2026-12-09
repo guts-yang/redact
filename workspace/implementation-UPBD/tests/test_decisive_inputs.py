@@ -85,5 +85,68 @@ class DecisiveInputsTest(unittest.TestCase):
                 validate_decisive_inputs("tmot", boundary, requests, extras)
 
 
+    def test_smoke_and_decisive_reference_shapes_validate(self):
+        import torch
+
+        for rows in (3, 6):
+            with self.subTest(rows=rows), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                reference = root / f"reference_{rows}.json"
+                reference.write_text(
+                    json.dumps([[0.0] * SHAPE[1] for _ in range(rows)]), encoding="utf-8")
+                env = {
+                    "UPBD_IMPL_REQUESTS_JSON": str(REQUESTS),
+                    "UPBD_IMPL_REFERENCE_HIDDEN_JSON": str(reference),
+                }
+                with patch.dict("os.environ", env, clear=False):
+                    boundary, requests, extras = load_prepare_inputs(
+                        Paths.from_env(), hidden_dim=SHAPE[1], device=torch.device("cpu"))
+                self.assertEqual(tuple(extras["reference_hidden"].shape), (rows, SHAPE[1]))
+                validate_decisive_inputs("tmot", boundary, requests, extras)
+
+    def test_allow_concession_env_overrides_stats(self):
+        import torch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stats = root / "stats.json"
+            stats.write_text(json.dumps({"allow_concession": False}), encoding="utf-8")
+            env = {
+                "UPBD_IMPL_BOUNDARY_STATS_JSON": str(stats),
+                "UPBD_IMPL_ALLOW_CONCESSION": "1",
+            }
+            with patch.dict("os.environ", env, clear=False):
+                _boundary, _requests, extras = load_prepare_inputs(
+                    Paths.from_env(), hidden_dim=SHAPE[1], device=torch.device("cpu"))
+            self.assertTrue(extras["allow_concession"])
+
+    def test_conflict_requests_asset_has_exactly_one_conflict(self):
+        import sys
+
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        if str(scripts) not in sys.path:
+            sys.path.insert(0, str(scripts))
+        import build_decisive_inputs as builder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entity_map = root / "entity_map.json"
+            entity_map.write_text(
+                json.dumps({f"q{i}": f"E{i}" for i in range(20)}), encoding="utf-8")
+            out = root / "assets"
+            with patch.dict("os.environ",
+                            {"UPBD_IMPL_ENTITY_MAP_JSON": str(entity_map)}, clear=False):
+                payload = builder.build_requests(out, conflict=True)
+                builder.build_requests(out)
+            conflict_path = out / "requests_conflict.json"
+            specs = _specs(json.loads(conflict_path.read_text(encoding="utf-8")))
+            self.assertEqual(len(find_conflicts(specs)), 1)
+            self.assertEqual(payload["sha256"],
+                             hashlib.sha256(conflict_path.read_bytes()).hexdigest())
+            normal = _specs(json.loads((out / "requests.json").read_text(encoding="utf-8")))
+            self.assertEqual(find_conflicts(normal), [])
+            self.assertFalse(direct_request_conflict(normal))
+
+
 if __name__ == "__main__":
     unittest.main()

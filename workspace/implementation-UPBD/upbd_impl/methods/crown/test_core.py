@@ -1,8 +1,10 @@
 """CPU invariants for CROWN request composition and concessions."""
 import unittest
 
+import torch
+
 from upbd_impl.contracts import (
-    Candidate, DecisionKind, EvidenceBatch, PrepareContext, RequestSpec,
+    Candidate, DecisionKind, EvidenceBatch, PrepareContext, RequestSpec, StepContext,
 )
 from upbd_impl.methods.crown.core import (
     CROWN, compose_requests, find_conflicts, minimum_concession, normalize_request,
@@ -38,6 +40,28 @@ class CROWNTest(unittest.TestCase):
         evidence = EvidenceBatch(0.0, 1.0, 0.0, 1.0, n=1)
         decision = method.accept(Candidate("test", 0, 1001), evidence, state)
         self.assertEqual(decision.kind, DecisionKind.INFEASIBLE)
+
+
+    def test_conflict_with_concession_is_accepted(self):
+        request = RequestSpec("r1", forget=("x",), protect=("x",))
+        method = CROWN()
+        state = method.prepare(PrepareContext(
+            requests=(request,), extras={"allow_concession": True}))
+        self.assertEqual(len(state.values["conflicts"]), 1)
+        ctx = StepContext(
+            logits=torch.zeros(1, 1, 4),
+            nll=torch.tensor(0.4),
+            forget_rows=[{"question": "q"}],
+            entity_ids=torch.tensor([0]),
+        )
+        output = method.compute_loss(ctx, state)
+        self.assertGreater(float(output.diagnostics["crown_conflict_count"]), 0.0)
+        decision = method.accept(
+            Candidate("test", 0, 1001), EvidenceBatch(0.1, 1.0, 0.0, 1.0, n=1), state)
+        self.assertEqual(decision.kind, DecisionKind.ACCEPT)
+        diagnostics = method.finalize(state)
+        self.assertIsNotNone(diagnostics.values["concession"])
+        self.assertGreater(diagnostics.values["concession"]["cost"], 0.0)
 
 
 if __name__ == "__main__":

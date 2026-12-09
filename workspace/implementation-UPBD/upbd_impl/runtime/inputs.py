@@ -47,6 +47,9 @@ def load_prepare_inputs(paths: Paths, *, hidden_dim: int, device):
         "aliases": stats.get("aliases") or {},
         "allow_concession": bool(stats.get("allow_concession", False)),
     }
+    allow_env = env("ALLOW_CONCESSION")
+    if allow_env:
+        extras["allow_concession"] = allow_env.strip().lower() in {"1", "true", "yes", "on"}
     reference_path = env("REFERENCE_HIDDEN_JSON")
     if reference_path:
         extras["reference_hidden"] = torch.tensor(
