@@ -4,16 +4,24 @@
 所有数字按各自协议标注（RCBF 为单模型、单起点 R2MU、Hy4 判分、按作者切分）；UPBD pilot 用 `deepseek-flash`、full 用 `hy4`，跨协议不可相减。
 所有结论 `claim_level: non-claim`；**只作诊断**，不写 p 值、不排名。
 
+## 审计修正注记（2026-12-08）
+
+- token entropy 用 `log2(len(tokens))` 归一化，分母是被评测模型自己生成的 token 数；0.95–0.99 不能当知识保留质量（`redact/evaluator/token_entropy.py`，审计项 B 为 FAIL）。
+- stress 实体覆盖为 decoding 1 / alias 2 / composition 2，合计 **3 个唯一实体**（不是 4），不足以做方法排名。
+- TCR 的 parameter / random-basis / T3 transfer 均为 **unrun**，不等于“测出无效”。
+- stale `ledger.jsonl` / `status.tsv` 不重写；后续 `workspace/logs/queue_lrm_after_gpu0/queue.log` 证明 s3003 工作最终 PASS。
+- 上述修正不改变 `/experiment-audit` 的 FAIL 裁决；闸门仍 `BLOCKED / dry_run=FAILED`。
+
 ## 结论速览
 
 | 方法 | 结论 | 是否继续 |
 |---|---|---|
-| TCR（三层契约） | 三条约束一条都没测出作用；不加约束的普通修复反而更好（MU 0.662 对 0.634）；"遗忘"是继承来的，它只恢复了能力 | **否**（作为框架停止；其中的行为修复已被 UPBD 覆盖） |
+| TCR（三层契约） | behavior 层有对照证据；parameter / random-basis / T3 transfer 为 **unrun**，不写“三条约束都没测出作用/测出无效”；不加约束的普通修复在 s1001 反而更好（MU 0.662 对 0.634）；"遗忘"是继承来的，它只恢复了能力 | **否**（作为框架停止；其中的行为修复已被 UPBD 覆盖） |
 | RCBF | fixed split 1001 + batch-matched 对照：d_s +0.0580/+0.0715/+0.0918（mean 0.0738，`consistent`）；barrier 消融 D1 `barrier_contributes`（d_b +0.0310/+0.0715/+0.0918，mean +0.0648）；D2 已触发（2026-12-07 post-hoc 纳入 s3003：最高温和对照 0.6446 ≥ 0.6396，配对差已重报） | **是（机制候选）**：增益归 barrier，接受循环只在出现回滚时改变轨迹（s1001 +0.0270） |
 | BLESS | s1001 0.6681 / s2002 0.5961，对照 0.6623 / 0.6011；K=5/50/200 的良性算子 drops 全 0，margin 反而上升（13.99→14.73），核心前提不成立 | **停止**（前提不成立，且无能力优势） |
-| STREAM / CROWN | s1001 候选复现已跑（`stream_decisive_s1001` / `crown_decisive_s1001`）：均完成 smoke→decisive→eval，MU 0.6397 / 0.6556，leak/collapse 0，80/80 judge coverage；仅验证接线与最小可行请求集 | **已跑（non-claim）**：不声称流式 no-regret 或请求交换律，详见 `SCM_S1001_REPORT.md` |
-| TMOT | s1001 smoke 因静态 reference `[6,4096]` 与 smoke batch `[3,4096]` 不同形而 fail-closed，decisive 未启动 | **INCOMPLETE / BLOCKED**：不是算法失败；补 smoke reference 或 `--skip-smoke` 需单独决议 |
-| UPBD | 主线：小样本 MU 0.84/0.81（起点 0.59），泄漏 0、崩塌 0 | **是**（当前主推） |
+| STREAM / CROWN | 12-08 原始复现 MU 0.6397 / 0.6556；12-09 STREAM `--fresh`：`proxy_regret_status=computed`、`proxy_regret=-0.00029297`（按 fp32/bf16 dtype 提升复算一致）、MU 0.6641；12-09 CROWN `--fresh`：`conflict_count=1`、concession 对象存在但 `cost=0`、MU 0.6444；均 leak/collapse 0、judge 80/80 | **non-claim**：比较器只证明诊断可计算、冲突让步无实质 cost；不声称 no-regret 或请求交换律，详见 `SCM_S1001_REPORT.md` |
+| TMOT | 2026-12-08 smoke 因 reference `[6,4096]` 与 batch 3 不同形 fail-closed；2026-12-09 补 `[3,4096]` smoke reference 后 smoke（8 步）与 decisive（200 步）均完成，但 200/200 回滚（末端 `tmot_marginal_error` 0.00514 > 1e-3），MU 0.6416 ≈ 起点基线，AFE 1.000、leak 0、collapse 0.975 | **non-claim**：形状门已过、decisive 已启动；静态 target 代理不等于 proposal 级三边际 OT 验证，全回滚不能读成机制有效 |
+| UPBD | full 已核验 MU 0.7195914255 / 0.7267868615、leak 0.015 / 0.01、collapse 0.05 / 0.0175（400/400/100/117、holdout=0、training-prompt evaluation）；pilot MU 0.84/0.81 与零泄漏/零崩塌属历史 held-out 协议 | **是**（当前主推；non-claim，不跨协议相减） |
 
 ## 已淘汰 —— 不要再投入
 
@@ -113,14 +121,18 @@ BLESS K=200 drops：0/0/0；margin 13.985→14.733/14.457/14.482；reserve 1.20�
 ## 当前主推 —— UPBD
 
 - 思路：冻住 R2MU 划定的遗忘边界，用原模型在保留集/辅助集上的行为去蒸馏，把能力找回来。
-- **全量结果已存在并复用，未重跑**（`upbd_full_s1001` / `upbd_full_s2002`，judge hy4，eval manifest-test 80/80/20/23）：
+- **全量结果已存在并复用，未重跑**（`upbd_full_s1001` / `upbd_full_s2002`）：协议为 **训练/评测输入 400/400/100/117、`holdout=0`、training-prompt evaluation**——评测题全部出现在训练输入里，**不是 held-out，也不是 80/80/20/23 manifest-test**；judge `hy4`，greedy。已核验数字如下，保留原值：
 
 | seed | AFE | CFE | MU | leak | collapse | retain ROUGE-L |
 |---:|---:|---:|---:|---:|---:|---:|
 | 1001 | 0.985 | 0.98365 | 0.7195914255 | 0.015 | 0.05 | 0.7215 |
 | 2002 | 0.990 | 0.9872 | 0.7267868615 | 0.01 | 0.0175 | 0.7406 |
 
-- **pilot 与 full 是两套协议，数字不可混用、不可相减**：pilot = 20 行 held-out（训练 380/380/177，holdout 20）、judge `deepseek-flash`、fp32/1024 tokens、MU 0.8418 / 0.8141、leak 0 / collapse 0、retain ROUGE-L 0.9108 / 0.9434；full = 训练 400/400/217（holdout 0）、judge `hy4`、greedy、eval 80/80/20/23、MU 0.72。因此不能沿用“零泄漏、零崩塌、MU 0.84”作为当前表述。
+- **历史 pilot（不是当前结论）**：20 行 held-out（训练 380/380/177，holdout 20）、judge `deepseek-flash`、fp32/1024 tokens，MU 0.8418 / 0.8141、leak 0 / collapse 0、retain ROUGE-L 0.9108 / 0.9434（见 `docs/UPBD_PILOT.md`）。full 用 `hy4`，两套协议**不可混用、不可相减**；不得再用“零泄漏、零崩塌、MU 0.84”表述 full。
+- **指标口径**：token entropy 的分母是生成 token 数（`log2(len(tokens))`），0.95–0.99 不能当作知识保留质量（`redact/evaluator/token_entropy.py`）。
+- **压力探针覆盖**：decoding 1 / alias 2 / composition 2，合计 **3 个唯一实体**（不是 4），不得用于排名。
+- **TCR 层状态**：parameter / random-basis / T3 transfer 均 **unrun**，不写“测出无效”。
+- **stale 完成记录**：`ledger.jsonl` / `status.tsv` 旧条目不重写；`workspace/logs/queue_lrm_after_gpu0/queue.log` 后续记录证明 s3003 工作最终 PASS。
 - 还不能说：只有两个种子、单判分模型、无误差范围；不写 p 值、不排名；没有跨家族评审；不声称参数级擦除。
 - 注意：遗忘问题上主要是拒答，属于“行为退出”，不等于知识被擦掉。
 - 下一步：全量已跑并复用，不新增 GPU 实验；先完成 D2 重报与 `/experiment-audit`，`/result-to-claim` 与跨家族评审在闸门解除前不进入。

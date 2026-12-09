@@ -49,6 +49,13 @@ Classifications are identifiable: CSV ROUGE/cosine/entailment, AFE and CFE are `
 5. Reconcile stale completion records; keep gate `BLOCKED / dry_run=FAILED`.
 6. Do not rerun GPU experiments for the RCBF re-report; no new evidence is needed for the arithmetic that passed.
 
+## 2026-12-08 修复进度（不改变本次审计裁决）
+
+- Action Items 1/2/3/4 已在 `docs/METHOD_STATUS.md` 与 `workspace/implementation-UPBD/README.md` 更正：UPBD full 协议改为 400/400/100/117、`holdout=0`、training-prompt evaluation；pilot MU 0.8418 / 0.8141 与零泄漏/零崩塌历史化为 20 行 held-out + `deepseek-flash` + fp32/1024；token entropy 分母标注为生成 token 数；stress 实体覆盖改为 decoding 1 / alias 2 / composition 2（合计 3）；TCR parameter / random-basis / T3 transfer 标为 `unrun`。
+- Action Item 5：stale `ledger.jsonl:8,29,33` / `status.tsv:4` 保留原样、不重写；后续 `workspace/logs/queue_lrm_after_gpu0/queue.log` 记录证明 s3003 工作最终 PASS。
+- Action Item 6：未为 RCBF re-report 重跑 GPU。
+- 本审计 `overall_verdict=FAIL`、`integrity_status=fail` 与闸门 `BLOCKED / dry_run=FAILED` 均不变；不据此升级任何 claim。
+
 ## Claim Impact
 
 - `rcbf_d2_rereport`: supported numerically, `non-claim` retained; post-hoc deviation remains disclosed.
