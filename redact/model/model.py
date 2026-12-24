@@ -148,7 +148,7 @@ class HFModel:
             checkpoint,
             torch_dtype=dtype_map[dtype_name],
             attn_implementation=self.model_config["attn_implementation"],
-            device_map="auto",
+            device_map={"": 0} if torch.cuda.is_available() else "auto",
             quantization_config=quantization_config,
             trust_remote_code=trust_remote_code,
         )
